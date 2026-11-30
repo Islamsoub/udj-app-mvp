@@ -303,18 +303,13 @@ export default function LoginScreen() {
 
     // Identity confirmed — restore the session from the stored refresh token.
     setLoginState('submitting');
+    // 'offline' (no connection, a refresh token held) enters on cached data,
+    // as a cold start does; only a refused session asks for the password.
     const restored = await restoreSession();
-    if (restored) {
+    if (restored !== 'signed_out') {
       router.replace('/(tabs)/home');
     } else {
-      // If the refresh token still exists, restoreSession failed due to a network error.
-      // If it's gone, the server rejected it (401) and deleted it — the session truly expired.
-      const tokenStillExists = await SecureStore.getItemAsync(REFRESH_KEY);
-      if (tokenStillExists !== null) {
-        setLoginState('network-error');
-      } else {
-        setLoginState('session-expired');
-      }
+      setLoginState('session-expired');
     }
   };
 

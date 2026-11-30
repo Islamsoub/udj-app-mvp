@@ -108,8 +108,9 @@ export default function SplashScreen() {
 
     const timer = setTimeout(async () => {
       try {
-        const resumed = await restoreSession();
-        if (resumed) {
+        // 'offline': signed in on the device's copy, the screens show cached data.
+        const restored = await restoreSession();
+        if (restored !== 'signed_out') {
           router.replace('/(tabs)/home');
           return;
         }

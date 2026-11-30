@@ -22,6 +22,7 @@ import { useColors } from '@/hooks/useColors';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus';
 import { useCourseNotesUpload } from '@/hooks/useCourseNotesUpload';
 import { useSavedArticlesUpload } from '@/hooks/useSavedArticlesUpload';
+import { startPersistingSessionStudent } from '@/services/sessionStudent';
 import {
   registerForPushNotifications,
   setupNotificationListeners,
@@ -152,6 +153,8 @@ function RootLayout() {
     async function prepare() {
       try {
         await Promise.all([runMigrations(), loadAuthFromStorage()]);
+        // Keep the signed-in profile on the device for offline cold starts.
+        startPersistingSessionStudent();
       } catch {
         // Startup failure — proceed to render; cached state handles offline
       } finally {

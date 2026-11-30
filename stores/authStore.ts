@@ -60,6 +60,8 @@ interface AuthState {
   logout: () => void;
   reset: () => void;
   setShowSessionExpired: (show: boolean) => void;
+  /** Signed in without a server answer: a cold start offline (services/auth.ts). */
+  resumeOffline: (student: StudentProfile | null) => void;
   loadAuthFromStorage: () => Promise<void>;
 }
 
@@ -109,6 +111,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     }),
 
   setShowSessionExpired: (show) => set({ showSessionExpired: show }),
+
+  // No access token yet (the next request refreshes it); the student is the
+  // copy kept on the device, or stays as it is when there is none.
+  resumeOffline: (student) =>
+    set((state) => ({
+      isAuthenticated: true,
+      showSessionExpired: false,
+      student: student ?? state.student,
+    })),
 
   loadAuthFromStorage: async () => {
     try {
