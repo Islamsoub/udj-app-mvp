@@ -83,6 +83,16 @@ async function refreshTokens(): Promise<string | null> {
         withCredentials: true,
       }
     );
+    if (!useAuthStore.getState().isAuthenticated) {
+      // Signed out while this refresh was in flight (a page that had just
+      // loaded). The server has meanwhile rotated the refresh token and set a
+      // new cookie — the sign-out revoked the old one only. Revoke this one
+      // too, and don't bring the token back into a signed-out store.
+      void axios
+        .post(`${BASE_URL}/admin/auth/logout`, {}, { withCredentials: true, timeout: 15_000 })
+        .catch(() => undefined);
+      return null;
+    }
     setAccessToken(data.accessToken);
     return data.accessToken;
   } catch {
