@@ -375,7 +375,8 @@ export default function StudentDetailPage() {
               Modifier
             </Button>
             {/* Only the moves that change something: an active student is
-                not offered "Réactiver", a suspended one not "Suspendre". */}
+                not offered "Réactiver", a suspended one not "Suspendre". A
+                suspended student can still be marked graduated directly. */}
             <Menu
               items={
                 student.status === 'ACTIVE'
@@ -397,6 +398,15 @@ export default function StudentDetailPage() {
                         label: 'Réactiver',
                         onClick: () => openStatus('reactivate'),
                       },
+                      ...(student.status === 'SUSPENDED'
+                        ? [
+                            {
+                              icon: <GraduationCap size={15} />,
+                              label: 'Marquer diplômé',
+                              onClick: () => openStatus('graduate'),
+                            },
+                          ]
+                        : []),
                     ]
               }
             />

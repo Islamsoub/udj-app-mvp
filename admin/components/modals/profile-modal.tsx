@@ -30,7 +30,8 @@ export function ProfileModal() {
   const admin = useAdmin();
   const { data: faculties } = useFaculties();
   // The stored identity has no login time; the server does (it was shown as a
-  // fixed '—' while the Administrateurs page had the real value).
+  // fixed '—'). lastLoginAt is written at every sign-in, so for the admin
+  // looking at their own profile it is when this session started.
   const { data: me } = useMe();
 
   if (!admin) return null;
@@ -63,7 +64,7 @@ export function ProfileModal() {
       <div className="mt-4 border-t border-hair pt-2">
         <InfoRow label="Rôle" value={admin.roleLabel} />
         <InfoRow label="Périmètre" value={perimeter} />
-        <InfoRow label="Dernière connexion" value={me?.lastLoginAt ? fmtDateTime(me.lastLoginAt) : '—'} />
+        <InfoRow label="Connecté depuis le" value={me?.lastLoginAt ? fmtDateTime(me.lastLoginAt) : '—'} />
       </div>
       <div className="mt-3 text-[11.5px] text-ink3">
         Modifiable par un super administrateur depuis la page Administrateurs.

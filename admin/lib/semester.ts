@@ -28,3 +28,19 @@ const djiboutiDay = (d: string | Date) => DAY.format(new Date(d));
 export function semesterHasEnded(s: Pick<Semester, 'endDate'>, now: Date = new Date()): boolean {
   return djiboutiDay(now) > djiboutiDay(s.endDate);
 }
+
+/**
+ * The semester that starts after `current` ends, if one is already created.
+ * Between two semesters the backend keeps the last one as current even when
+ * the next exists with a future start date (currentSemester.ts, rule 2), so
+ * "add the next semester" is only right when this returns undefined.
+ */
+export function nextSemesterAfter<S extends Pick<Semester, 'startDate' | 'endDate'>>(
+  current: S,
+  all: readonly S[]
+): S | undefined {
+  const end = djiboutiDay(current.endDate);
+  return all
+    .filter((s) => djiboutiDay(s.startDate) > end)
+    .sort((a, b) => (djiboutiDay(a.startDate) < djiboutiDay(b.startDate) ? -1 : 1))[0];
+}
