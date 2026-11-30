@@ -84,7 +84,7 @@ function flushWaiters(err: unknown, token: string | null): void {
 }
 
 /**
- * One refresh at a time across every tab of this site.
+ * One refresh-cookie change at a time across every tab of this site.
  *
  * The single-flight above covers one tab. Tabs share the refresh cookie, so two
  * tabs loading together (a restored browser session) used to send the same
@@ -94,9 +94,13 @@ function flushWaiters(err: unknown, token: string | null): void {
  * browser-wide lock the second request leaves only after the first answer has
  * set the new cookie, and it carries that one.
  *
+ * The password change also replaces the cookie (auth-client changePassword)
+ * and takes the same lock for its request. The lock is not re-entrant: never
+ * call refreshAccessToken or refreshOnce from inside fn.
+ *
  * Without the Web Locks API (very old browsers) it runs unlocked, as before.
  */
-async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+export async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (!locks?.request) return fn();
   return locks.request('unipocket-refresh', fn);

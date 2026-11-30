@@ -1,4 +1,4 @@
-import { ApiError, refreshAccessToken, refreshOnce } from '@/lib/api-client';
+import { ApiError, refreshAccessToken, refreshOnce, withRefreshLock } from '@/lib/api-client';
 import { getAccessToken, setAccessToken } from '@/lib/auth-token';
 import { adoptStudent, endOfflineSession, markSessionValidated } from '@/lib/offline-cache';
 import type { StudentSummary } from '@/lib/api-types';
@@ -189,19 +189,26 @@ export async function restoreSession(): Promise<SessionRestore> {
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
   const body = JSON.stringify({ currentPassword, newPassword });
 
-  const send = () => {
-    const token = getAccessToken();
-    return fetch(PASSWORD_PATH, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      body,
+  // Under the refresh lock: the backend revokes every refresh token and the
+  // route sets a new cookie. A refresh from another tab sent meanwhile would
+  // carry the revoked cookie, get 401, and the refresh route would delete the
+  // cookie — the new one included — signing this tab out right after the
+  // change. With the lock, that refresh leaves after the new cookie is set.
+  // The retry's refreshOnce() runs between two locked sends, never inside one.
+  const send = () =>
+    withRefreshLock(() => {
+      const token = getAccessToken();
+      return fetch(PASSWORD_PATH, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body,
+      });
     });
-  };
 
   let res = await send();
   if (res.status === 401) {
