@@ -1,0 +1,14 @@
+# Security headers for static files on Cloudflare (Workers static assets).
+#
+# On Cloudflare, files under public/ and /_next/static are served before the
+# Worker runs, so neither proxy.ts nor next.config.ts headers() reaches them.
+# Cloudflare reads this file at deploy and applies its rules to those
+# responses; the file itself is not served there. Keep the values in step with
+# the headers() block in next.config.ts, which covers everything the Worker
+# answers. No CSP here: pages get theirs, with a nonce, from proxy.ts, and
+# offline.html runs its own inline scripts.
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
