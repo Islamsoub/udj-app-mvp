@@ -63,7 +63,7 @@ which before applying it.
 |---|---|---|---|
 | `/` (app, components, hooks, services, stores, constants, locales) | Student mobile app | React Native + Expo, TypeScript | `check` |
 | `admin/` | Admin portal | Next.js 16 App Router, React 19, Tailwind 4 | `admin` |
-| `pwa/` | Student web app | Next.js 16 App Router, React 19, CSS Modules | none |
+| `pwa/` | Student web app | Next.js 16 App Router, React 19, CSS Modules | `pwa` |
 | `backend/` | API | Express 5, Prisma 5, Postgres (Supabase) | `backend` |
 
 Live addresses:
@@ -74,13 +74,22 @@ Live addresses:
 
 The old pwa-test, admin-test and api-test addresses no longer exist.
 
+Hosting:
+- backend/ runs on Render and auto-deploys from `develop`.
+- pwa/ and admin/ run on Cloudflare Workers (OpenNext, each folder's
+  wrangler.jsonc). Both redeploy on their own a few minutes after a merge to
+  `develop`.
+- The landing page is not in `develop`: its folder `landing/` (static HTML,
+  privacy page included) lives on the branch `feature/landing-page`.
+
 `admin/`, `pwa/` and `backend/` each install independently, with their own
 package.json and lockfile. Run npm inside the folder you are working in, never
 at the repo root for those three.
 
-`pwa/` has no CI job. .github/workflows/ci.yml typechecks the app, the backend
-and the admin portal only, so a change under pwa/ can merge without ever being
-compiled. Run `npm run typecheck` in pwa/ by hand until that is fixed.
+CI (.github/workflows/ci.yml) typechecks all four, runs expo-doctor on the app
+and builds pwa/. It runs no tests. Run them by hand before a pull request:
+`npm test` at the repo root (app helpers, node --test) and in backend/
+(tsx --test).
 
 Design reference lives in `design/spec-pack/` — screen specs, tokens, assets
 and reference renders exported from Claude Design. See its INDEX.md.
@@ -117,6 +126,12 @@ Languages: French (LTR, default) + Arabic (RTL).
 - main: protected, release only. Never commit directly.
 - develop: integration branch. Feature branches merge here.
 - feature/screen-name: one per screen or task. Always branch from develop.
+  fix/, feat/ and docs/ prefixes are used the same way.
+- develop refuses direct pushes: every change arrives through a pull request.
+- Islam merges each pull request himself, one at a time, with a merge commit
+  (never squash), locked to the commit that was reviewed:
+  `gh pr merge <n> --merge --match-head-commit <sha> --repo Islamsoub/udj-app-mvp`.
+  No merge-all loops.
 
 ## Design system — Sagal handoff (source of truth)
 
@@ -208,7 +223,7 @@ Languages: French (LTR, default) + Arabic (RTL).
 - Full-width below header, non-dismissable, shows last sync timestamp
 - Auto-appears on network drop, auto-dismisses on reconnect
 
-## SQLite schema (7 cache tables — exact, do not modify without a migration)
+## SQLite schema (do not modify without a migration)
 Defined in services/db.ts. The DB is encrypted with SQLCipher AES-256 (see Security decisions). An 8th meta table, `schema_version`, tracks the migration version. New columns are added via additive `ALTER TABLE` migrations (addColumnSafe), never by editing the base CREATE TABLE.
 - schedules: id, student_id, subject_name, subject_code, lecturer_name, room, day_of_week, start_time, end_time, semester, is_exam DEFAULT 0, cached_at (+ coefficient, subject_name_ar via migration)
 - grades: id, student_id, subject_code, semester, cc_score, exam_score, final_score, coefficient, passed, cached_at (+ subject_name, subject_name_ar via migration)
@@ -216,7 +231,10 @@ Defined in services/db.ts. The DB is encrypted with SQLCipher AES-256 (see Secur
 - student_profile: student_id PK, name, programme, faculty, year, photo_url, cached_at
 - attendance: id, student_id, subject_code, sessions_total, sessions_present, threshold DEFAULT 0.85, cached_at
 - notifications: id PK, type, title_fr, body_fr, is_read DEFAULT 0, created_at, cached_at
-- course_notes: id PK, subject_code, day_of_week, note, created_at — user-authored, never cleared by cache sync (only non-recoverable local data)
+- course_notes: id PK, subject_code, day_of_week, note, created_at (+ server_id, upload_failed, student_id via migration). The server (/student/course-notes) is the source of truth; this table holds copies of server notes, plus notes written before the server stored them (pending upload) or refused by it (device only). Logout keeps the last two: they exist nowhere else (services/courseNotesStore.ts).
+
+Also cache, cleared with their main table: news_categories; attendance_absences and attendance_summary (with attendance); grades_summary (with grades).
+saved_articles (services/savedArticlesStore.ts): the student's saved news, server-backed (/student/saved-articles); news_cache.bookmarked is derived from it.
 
 Not cache, also in the encrypted database (new tables, no base CREATE TABLE edited):
 - card_codes: student_id PK, prefix, first_minute, macs, clock_offset_ms, fetched_at — the next 24 h of signed student-card codes (services/studentCard.ts). Refilled online when under 12 h is left. Deleted on logout, not by "clear cache".
@@ -366,8 +384,8 @@ the app handles more sensitive data.
 SQLCipher AES-256 encryption enabled (expo-sqlite `useSQLCipher` plugin).
 Key stored in SecureStore (AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY), generated
 on-device via expo-crypto and applied as a raw key (no KDF) on every open.
-Key loss = cache cleared, re-syncs from API. Course notes are the only
-non-recoverable data. allowBackup remains false. Requires an EAS dev/native
+Key loss = cache cleared, re-syncs from API. Only course notes and saved
+articles not yet uploaded to the server are non-recoverable. allowBackup remains false. Requires an EAS dev/native
 build — SQLCipher will not run in Expo Go.
 
 ### Student card QR — signed minute codes, offline for 24 h
@@ -384,13 +402,14 @@ inactive students. The public check shows an inactive student only as
 "Carte non valable".
 
 ### Privacy policy — DEPLOYED
-Privacy policy is hosted on the landing site (landing/privacy.html, FR + AR)
+Privacy policy is hosted on the landing site (landing/privacy.html on branch
+feature/landing-page, FR + AR)
 and linked from the login screen and Settings → Confidentialité:
 https://unipocket.io/privacy (constants/links.ts, PRIVACY_POLICY_URL).
 backend/public/privacy-policy.html stays online only for app builds testers
 installed before the link changed; do not link to it.
 Data collected: student profile, grades, attendance, FCM push token,
-course notes (local only). No location. Crash reporting via Sentry
+course notes and saved articles (on the server, with a copy on the phone). No location. Crash reporting via Sentry
 sends no PII (sendDefaultPii: false). Satisfies the Google Play
 privacy-policy-URL requirement for production submission.
 
@@ -513,7 +532,9 @@ deliberate — adding a runtime dependency here needs a reason, not a habit.
 # Backend (backend/) — rules
 
 Express 5, TypeScript (commonjs), Prisma 5, PostgreSQL on Supabase.
-Deployed on Render, auto-deploying from `develop`.
+Deployed on Render (https://api.unipocket.io), auto-deploying from `develop`.
+Tests: `npm test` in backend/ (tsx --test, tests/*.test.ts). CI does not run
+them.
 
 ## Schema changes — read before touching schema.prisma
 prisma/migrations/ contains only 0_baseline. Every change since has been applied
