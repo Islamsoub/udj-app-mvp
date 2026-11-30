@@ -12,6 +12,8 @@ import { TextInput } from '@/components/ui/input';
 import { useCardVerify } from '@/hooks/queries/use-card-verify';
 import { apiErrorMessage, cn, fmtDateTime } from '@/lib/utils';
 import type { CardVerdict } from '@/lib/types';
+import { useAdminRole } from '@/hooks/use-admin';
+import { canAccess } from '@/lib/constants';
 
 /**
  * Vérifier une carte — scans a student card's QR with the device camera (or
@@ -50,7 +52,18 @@ export default function ScanPage() {
     setCamera((c) => (c === 'on' || c === 'starting' ? 'off' : c));
   }, []);
 
-  useEffect(() => stopCamera, [stopCamera]);
+  // Set on leaving the page. getUserMedia and play() are awaited; if the admin
+  // leaves meanwhile (a permission prompt still open, a slow camera), the
+  // stream that arrives afterwards is stopped at once instead of being kept on
+  // a page that no longer exists — the camera light must go off.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+      stopCamera();
+    };
+  }, [stopCamera]);
 
   const submit = useCallback(
     (code: string) => {
@@ -87,11 +100,19 @@ export default function ScanPage() {
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+      if (leftRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
         await video.play().catch(() => undefined);
+      }
+      if (leftRef.current) {
+        stopCamera();
+        return;
       }
       pausedRef.current = false;
       timerRef.current = window.setInterval(tick, SCAN_INTERVAL_MS);
@@ -100,7 +121,7 @@ export default function ScanPage() {
       const name = (err as DOMException)?.name;
       setCamera(name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'unavailable');
     }
-  }, [tick]);
+  }, [tick, stopCamera]);
 
   const scanAnother = () => {
     verify.reset();
@@ -132,7 +153,7 @@ export default function ScanPage() {
             {camera === 'on' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-[18%] rounded-[14px] border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]"
+                className="pointer-events-none absolute inset-[18%] rounded-[14px] border-2 border-surface shadow-[0_0_0_9999px_var(--scrim)]"
               />
             )}
             {camera !== 'on' && (
@@ -247,6 +268,7 @@ const VERDICT = {
 const STATUS_LABEL: Record<string, string> = { SUSPENDED: 'Suspendu', GRADUATED: 'Diplômé' };
 
 function Result({ verdict }: { verdict: CardVerdict }) {
+  const role = useAdminRole();
   const v = VERDICT[verdict.valid ? 'valid' : (verdict.reason ?? 'invalid')];
   const s = verdict.student;
   return (
@@ -286,24 +308,12 @@ function Result({ verdict }: { verdict: CardVerdict }) {
         </div>
       )}
 
-      {s && verdict.kind && verdict.issuedAt && (
-        <div
-          className={cn(
-            'rounded-[10px] px-3 py-2 text-[12.5px]',
-            verdict.kind === 'offline' ? 'bg-amber-bg text-amber-on-tint' : 'bg-surface2 text-ink2'
-          )}
-        >
-          <strong>{verdict.kind === 'offline' ? 'Code hors ligne' : 'Code en direct'}</strong> · émis le{' '}
-          {fmtDateTime(verdict.issuedAt)}
-          {verdict.kind === 'offline' && (
-            <div>Affiché sans connexion, valable 24 h : il peut s&apos;agir d&apos;une capture. Comparez la photo.</div>
-          )}
-        </div>
-      )}
-
       <div className="flex items-center justify-between gap-3 text-[12px] text-ink2">
         <span>Vérifié le {fmtDateTime(verdict.checkedAt)}</span>
-        {verdict.studentId && (
+        {/* The server only sends the id to roles that can open records, within
+            a faculty admin's scope; the role check here keeps the link off for
+            anyone the student pages would refuse. */}
+        {verdict.studentId && canAccess(role, 'students') && (
           <Link
             href={`/students/${verdict.studentId}`}
             className="inline-flex items-center gap-1 font-semibold text-jade-text hover:underline"

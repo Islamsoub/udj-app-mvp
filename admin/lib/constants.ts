@@ -44,6 +44,7 @@ export const CRUMBS: { prefix: string; trail: Crumb[] }[] = [
   { prefix: '/admins', trail: [{ label: 'Administrateurs' }] },
   { prefix: '/audit', trail: [{ label: "Journal d'audit" }] },
   { prefix: '/settings', trail: [{ label: 'Paramètres' }] },
+  { prefix: '/scan', trail: [{ label: 'Vérifier une carte' }] },
   { prefix: '/', trail: [{ label: 'Tableau de bord' }] },
 ];
 

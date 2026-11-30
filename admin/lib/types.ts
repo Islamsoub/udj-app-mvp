@@ -753,7 +753,6 @@ export interface ApiError {
 export interface CardVerdict {
   valid: boolean;
   reason?: 'expired' | 'invalid' | 'inactive';
-  kind?: 'live' | 'offline';
   issuedAt?: string;
   expiresAt?: string;
   checkedAt: string;
