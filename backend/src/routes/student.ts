@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { issueCardToken } from '../utils/studentCard';
+import { CARD_VERIFY_URL, cardCode, issueCardBatch } from '../utils/studentCard';
 import multer from 'multer';
 import { fromBuffer } from 'file-type';
 import { z } from 'zod';
@@ -997,20 +997,28 @@ router.get('/qr-token', async (req: Request, res: Response, next: NextFunction) 
     });
     if (!student) throw new AppError('Student not found', 404);
 
-    // The card token and its check live in utils/studentCard.ts. The token
-    // names the student by id only; names used to be signed into it, which
-    // made the QR denser and put them in every screenshot of it.
+    // Card codes and their check live in utils/studentCard.ts: one signed code
+    // per minute, each valid only during its own minute.
     const now = new Date();
-    const live = issueCardToken(studentId, 'live', now);
-    const offline = issueCardToken(studentId, 'offline', now);
+    const minute = Math.floor(now.getTime() / 60_000);
+    const token = cardCode(studentId, minute);
+
+    // The previous design wrote every issued JWT to qr_tokens; nothing reads
+    // them now. They held the student's name and matricule, so this student's
+    // rows go as soon as they open their card. The table itself can be
+    // dropped once every student has (schema change, tracked separately).
+    await prisma.qrToken.deleteMany({ where: { studentId } });
 
     res.setHeader('Cache-Control', 'private, no-store');
     res.status(200).json({
-      // token + expiresAt: the fields older app builds read.
-      token: live.token,
-      expiresAt: live.expiresAt,
-      url: live.url,
-      offline: { token: offline.token, url: offline.url, expiresAt: offline.expiresAt },
+      // token + expiresAt: the current minute's code, the fields older app
+      // builds read every 55 s.
+      token,
+      expiresAt: new Date((minute + 1) * 60_000).toISOString(),
+      url: `${CARD_VERIFY_URL}#t=${token}`,
+      // ?batch=1: the next day of codes, so the card works offline. Only on
+      // request — older builds poll this route and need none of it.
+      ...(req.query.batch === '1' ? { batch: issueCardBatch(studentId, now) } : {}),
     });
   } catch (err) {
     next(err);

@@ -1,98 +1,132 @@
-import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
 import prisma from './prisma';
 import { env } from './env';
 
 /**
  * The student card's QR code, and how it is checked.
  *
- * The QR holds a link — CARD_VERIFY_URL + "#t=" + a token — so any phone
- * camera opens the public check page, and the admin scanner and the app's
- * scanner read the same token out of it. The token sits after "#", which a
- * browser never sends to a server, so it does not end up in access logs.
+ * Rule (CLAUDE.md, security, P0): "QR: HMAC-SHA256 signed, 60s expiry, signing
+ * key never leaves server". Every code here is exactly that, online or not:
  *
- * The token is an HS256 JWT signed with QR_SECRET (HMAC-SHA256; the key never
- * leaves the server — CLAUDE.md, security rules). It names the student by
- * internal id only: who the student is comes from the database at check time,
- * so a suspended or graduated student's card stops checking as valid at once.
+ *  - A code belongs to one student and one minute of clock time:
+ *        c2.<studentId>.<minute>.<mac>
+ *    minute = floor(unix seconds / 60) in base 36, mac = the first 16 bytes of
+ *    HMAC-SHA256(QR_SECRET, "unipocket-card:v2:<studentId>:<minute>") in
+ *    base64url. It checks as valid only during its own minute.
+ *  - The app is online when it fetches codes, not when it shows them. It
+ *    downloads the next CODES_PER_BATCH minutes at once and shows the code of
+ *    the current minute, so a card works offline for up to a day while every
+ *    code it shows still expires 60 s after its minute starts. QR_SECRET never
+ *    leaves the server; the phone only holds codes already signed.
+ *  - Who the student is comes from the database at check time, so suspending a
+ *    student stops their codes from checking as valid immediately, batch or not.
  *
- * Two kinds:
- *  - live    — 60 seconds, shown while the app is online and refreshed every
- *              55 s. A screenshot is useless a minute later.
- *  - offline — 24 hours, fetched alongside the live one and kept by the app
- *              for when there is no network. Weaker by design (a screenshot
- *              works for a day), so every check says which kind it saw and
- *              when it was issued.
+ * The QR content is a link, CARD_VERIFY_URL + "#t=" + code, so any phone
+ * camera opens the public check page; the admin and app scanners read the same
+ * code out of it. After "#", it is never sent to a server by the browser.
  */
 
-export type CardKind = 'live' | 'offline';
-
-const TTL_SECONDS: Record<CardKind, number> = { live: 60, offline: 24 * 60 * 60 };
-const TOKEN_TYPE: Record<CardKind, string> = { live: 'card', offline: 'card_offline' };
-
-/** Where the QR link points. The student website's public check page. */
 export const CARD_VERIFY_URL = 'https://app.unipocket.io/verify';
 
-export interface IssuedCard {
-  token: string;
-  url: string;
-  issuedAt: string;
-  expiresAt: string;
+/** Minutes of codes per download: one day. */
+export const CODES_PER_BATCH = 24 * 60;
+
+/**
+ * Leeway around a code's minute, for the two things that are not the
+ * student's doing: a phone clock a little off, and the seconds between the
+ * scan and the check reaching the server (page load on 3G). A code is accepted
+ * from GRACE_S before its minute starts to GRACE_S after it ends.
+ */
+export const GRACE_S = 20;
+
+const VERSION = 'c2';
+const MAC_BYTES = 16;
+
+const minuteOf = (ms: number) => Math.floor(ms / 60_000);
+
+function mac(studentId: string, minute: number): string {
+  return crypto
+    .createHmac('sha256', env.QR_SECRET)
+    .update(`unipocket-card:v2:${studentId}:${minute}`)
+    .digest()
+    .subarray(0, MAC_BYTES)
+    .toString('base64url');
 }
 
-export function issueCardToken(studentId: string, kind: CardKind, now = new Date()): IssuedCard {
-  const iat = Math.floor(now.getTime() / 1000);
-  const exp = iat + TTL_SECONDS[kind];
-  // iat and exp are set explicitly (jsonwebtoken keeps a given iat), so the
-  // dates returned below are exactly the ones signed.
-  const token = jwt.sign({ sub: studentId, typ: TOKEN_TYPE[kind], iat, exp }, env.QR_SECRET, {
-    algorithm: 'HS256',
-  });
-  return {
-    token,
-    url: `${CARD_VERIFY_URL}#t=${token}`,
-    issuedAt: new Date(iat * 1000).toISOString(),
-    expiresAt: new Date(exp * 1000).toISOString(),
-  };
+export function cardCode(studentId: string, minute: number): string {
+  return `${VERSION}.${studentId}.${minute.toString(36)}.${mac(studentId, minute)}`;
 }
 
 /**
- * What a scanner read: the whole link, or the bare token (older app builds
- * showed the token alone). Anything else yields null.
+ * A batch of codes, compact: every code shares the prefix
+ * "<CARD_VERIFY_URL>#t=c2.<studentId>." and differs only by minute and mac.
+ * The app rebuilds code n as  prefix + (firstMinute + n).toString(36) + "." + macs[n].
+ * About 35 KB for a day instead of ~160 KB of full links.
  */
-export function extractCardToken(input: unknown): string | null {
+export interface CardBatch {
+  /** Server clock when the batch was made, so the app can correct its own. */
+  serverTime: string;
+  prefix: string;
+  firstMinute: number;
+  macs: string[];
+}
+
+export function issueCardBatch(studentId: string, now = new Date()): CardBatch {
+  const first = minuteOf(now.getTime());
+  const macs: string[] = new Array(CODES_PER_BATCH);
+  for (let i = 0; i < CODES_PER_BATCH; i++) macs[i] = mac(studentId, first + i);
+  return {
+    serverTime: now.toISOString(),
+    prefix: `${CARD_VERIFY_URL}#t=${VERSION}.${studentId}.`,
+    firstMinute: first,
+    macs,
+  };
+}
+
+const CODE_RE = /^c2\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-z]{1,10})\.([A-Za-z0-9_-]{22})$/;
+
+/**
+ * The code out of what a scanner read: the whole link (only from the check
+ * page's own address) or the bare code. Anything else yields null.
+ */
+export function extractCardCode(input: unknown): string | null {
   if (typeof input !== 'string') return null;
   const raw = input.trim();
-  if (raw.length === 0 || raw.length > 2048) return null;
-  const m = raw.match(/[#?&]t=([A-Za-z0-9_\-.]+)/);
-  const candidate = m ? m[1] : raw;
-  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(candidate) ? candidate : null;
+  if (raw.length === 0 || raw.length > 512) return null;
+  const prefix = `${CARD_VERIFY_URL}#t=`;
+  const candidate = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+  return CODE_RE.test(candidate) ? candidate : null;
 }
 
 export type CardCheck =
-  | { ok: true; studentId: string; kind: CardKind; issuedAt: string; expiresAt: string }
+  | { ok: true; studentId: string; issuedAt: string; expiresAt: string }
   | { ok: false; reason: 'expired' | 'invalid'; expiredAt?: string };
 
-export function checkCardToken(token: string): CardCheck {
-  try {
-    const p = jwt.verify(token, env.QR_SECRET, { algorithms: ['HS256'] }) as jwt.JwtPayload;
-    const kind: CardKind | null =
-      p.typ === TOKEN_TYPE.live ? 'live' : p.typ === TOKEN_TYPE.offline ? 'offline' : null;
-    if (!kind || typeof p.sub !== 'string' || typeof p.iat !== 'number' || typeof p.exp !== 'number') {
-      return { ok: false, reason: 'invalid' };
-    }
-    return {
-      ok: true,
-      studentId: p.sub,
-      kind,
-      issuedAt: new Date(p.iat * 1000).toISOString(),
-      expiresAt: new Date(p.exp * 1000).toISOString(),
-    };
-  } catch (err) {
-    if (err instanceof jwt.TokenExpiredError) {
-      return { ok: false, reason: 'expired', expiredAt: err.expiredAt.toISOString() };
-    }
+export function checkCardCode(code: string, now = new Date()): CardCheck {
+  const m = CODE_RE.exec(code);
+  if (!m) return { ok: false, reason: 'invalid' };
+  const [, studentId, minute36, given] = m;
+  const minute = parseInt(minute36, 36);
+  if (!Number.isSafeInteger(minute)) return { ok: false, reason: 'invalid' };
+
+  const expected = Buffer.from(mac(studentId, minute), 'base64url');
+  const got = Buffer.from(given, 'base64url');
+  if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) {
     return { ok: false, reason: 'invalid' };
   }
+
+  const start = minute * 60_000;
+  const end = start + 60_000;
+  const t = now.getTime();
+  if (t >= end + GRACE_S * 1000) {
+    return { ok: false, reason: 'expired', expiredAt: new Date(end).toISOString() };
+  }
+  // A code for a minute that has not come yet (beyond the clock leeway) is
+  // genuine but not usable now; treat it like a forged one rather than invite
+  // showing tomorrow's codes today.
+  if (t < start - GRACE_S * 1000) return { ok: false, reason: 'invalid' };
+
+  return { ok: true, studentId, issuedAt: new Date(start).toISOString(), expiresAt: new Date(end).toISOString() };
 }
 
 export interface CardHolder {
@@ -133,28 +167,39 @@ export async function loadCardHolder(studentId: string): Promise<CardHolder | nu
   return { ...s, status: String(s.status), programme: { ...programme, level: String(programme.level) }, faculty };
 }
 
+export type CardStudent = Omit<CardHolder, 'id' | 'faculty'> & { faculty: Omit<CardHolder['faculty'], 'id'> };
+
 /**
- * The answer every scanner gets. `student` is present when the token is
- * genuine (even if the student is no longer active, so the person checking
- * sees who it is and why it fails); absent for expired or forged codes, which
- * reveal nothing.
+ * The answer every scanner gets. `student` only for a genuine, current code;
+ * whether the public check also gets it for an inactive student is the
+ * caller's choice (see verifyCard's `revealInactive`).
  */
 export interface CardVerdict {
   valid: boolean;
   reason?: 'expired' | 'invalid' | 'inactive';
-  kind?: CardKind;
   issuedAt?: string;
   expiresAt?: string;
   checkedAt: string;
-  student?: Omit<CardHolder, 'id' | 'faculty'> & { faculty: Omit<CardHolder['faculty'], 'id'> };
+  student?: CardStudent;
 }
 
-export async function verifyCard(input: unknown): Promise<{ verdict: CardVerdict; holder: CardHolder | null }> {
-  const checkedAt = new Date().toISOString();
-  const token = extractCardToken(input);
-  if (!token) return { verdict: { valid: false, reason: 'invalid', checkedAt }, holder: null };
+/**
+ * Checks a scanned code. `revealInactive`: whether a genuine code of a
+ * student who is no longer active (suspended, graduated) comes back with who
+ * it is. The public check says only "not valid" (Islam, 2026-11-30: a
+ * disciplinary status is not shown to whoever scans); the admin portal names
+ * the student and the status.
+ */
+export async function verifyCard(
+  input: unknown,
+  { revealInactive }: { revealInactive: boolean },
+  now = new Date()
+): Promise<{ verdict: CardVerdict; holder: CardHolder | null }> {
+  const checkedAt = now.toISOString();
+  const code = extractCardCode(input);
+  if (!code) return { verdict: { valid: false, reason: 'invalid', checkedAt }, holder: null };
 
-  const check = checkCardToken(token);
+  const check = checkCardCode(code, now);
   if (!check.ok) {
     return {
       verdict: { valid: false, reason: check.reason, checkedAt, ...(check.expiredAt ? { expiresAt: check.expiredAt } : {}) },
@@ -166,18 +211,14 @@ export async function verifyCard(input: unknown): Promise<{ verdict: CardVerdict
   if (!holder) return { verdict: { valid: false, reason: 'invalid', checkedAt }, holder: null };
 
   const { id: _id, faculty, ...rest } = holder;
-  const student = { ...rest, faculty: { nameFr: faculty.nameFr, nameAr: faculty.nameAr } };
-  const active = holder.status === 'ACTIVE';
-  return {
-    verdict: {
-      valid: active,
-      ...(active ? {} : { reason: 'inactive' as const }),
-      kind: check.kind,
-      issuedAt: check.issuedAt,
-      expiresAt: check.expiresAt,
-      checkedAt,
-      student,
-    },
-    holder,
-  };
+  const student: CardStudent = { ...rest, faculty: { nameFr: faculty.nameFr, nameAr: faculty.nameAr } };
+  const times = { issuedAt: check.issuedAt, expiresAt: check.expiresAt, checkedAt };
+
+  if (holder.status !== 'ACTIVE') {
+    return {
+      verdict: { valid: false, reason: 'inactive', ...times, ...(revealInactive ? { student } : {}) },
+      holder: revealInactive ? holder : null,
+    };
+  }
+  return { verdict: { valid: true, ...times, student }, holder };
 }
