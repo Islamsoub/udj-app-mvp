@@ -14,12 +14,13 @@ const prisma = new PrismaClient();
 
 async function main() {
   // Refuses to wipe a database that already holds people (seed-guard.ts).
-  const [existingStudents, existingAdmins, existingGrades] = await Promise.all([
+  // Counts of what this script deletes below (it leaves admins alone).
+  const [existingStudents, existingGrades, existingNews] = await Promise.all([
     prisma.student.count(),
-    prisma.admin.count(),
     prisma.grade.count(),
+    prisma.newsArticle.count(),
   ]);
-  assertSafeToWipe('seed', { students: existingStudents, admins: existingAdmins, grades: existingGrades });
+  assertSafeToWipe('seed', { students: existingStudents, grades: existingGrades, 'news articles': existingNews });
   const studentPassword = seedPassword('SEED_STUDENT_PASSWORD');
 
   // ── Clear all tables in reverse dependency order ──────────────────────────

@@ -1,29 +1,29 @@
 /**
  * Safety rails shared by the seed scripts.
  *
- * seed.ts starts by deleting every table; seed-admin.ts deletes every admin,
- * refresh token and audit entry. Pointed at the live database — one wrong
- * DATABASE_URL in a shell — either would wipe production with no prompt. The
- * repository is public, and both scripts also gave every account a password
- * written in the source.
+ * seed.ts starts by deleting every table it seeds; seed-admin.ts deletes every
+ * admin, refresh token and audit entry. Pointed at the live database — one
+ * wrong DATABASE_URL in a shell — either would wipe production with no prompt.
+ * The repository is public, and both scripts also gave every account a
+ * password written in the source.
  */
 import { randomBytes } from 'node:crypto';
 
-/** host/database from DATABASE_URL, never the credentials. */
+/**
+ * Which database DATABASE_URL points at, without the password:
+ *   <user>@<host>:<port>/<database>
+ *
+ * The user is part of it on purpose. On Supabase's pooler every project in a
+ * region shares one host (aws-0-<region>.pooler.supabase.com) and one database
+ * name (postgres); only the user, postgres.<project-ref>, says which project it
+ * is. Host alone would let a confirmation given for staging wipe production.
+ * The project ref is not a secret (it is in every Supabase URL).
+ */
 export function seedTarget(): string {
-  const raw = process.env.DATABASE_URL ?? '';
   try {
-    const u = new URL(raw);
-    return `${u.hostname}${u.pathname}`;
-  } catch {
-    return '(DATABASE_URL not set or unreadable)';
-  }
-}
-
-/** The host alone — what SEED_WIPE_CONFIRM must repeat. */
-function seedHost(): string {
-  try {
-    return new URL(process.env.DATABASE_URL ?? '').hostname;
+    const u = new URL(process.env.DATABASE_URL ?? '');
+    const port = u.port || '5432';
+    return `${decodeURIComponent(u.username)}@${u.hostname}:${port}${u.pathname}`;
   } catch {
     return '';
   }
@@ -31,27 +31,27 @@ function seedHost(): string {
 
 /**
  * Refuses to go on when the tables about to be wiped already hold data, unless
- * SEED_WIPE_CONFIRM names the database host. An empty database (a fresh local
- * or staging project) seeds without ceremony; a database with real rows needs
- * the operator to type which one they are wiping.
+ * SEED_WIPE_CONFIRM repeats seedTarget() exactly — project, host, port and
+ * database — so a value left set from wiping one database never matches
+ * another. An empty database (a fresh local or staging project) seeds without
+ * ceremony.
  */
 export function assertSafeToWipe(script: string, existing: Record<string, number>): void {
   const target = seedTarget();
   const nonEmpty = Object.entries(existing).filter(([, n]) => n > 0);
-  console.log(`[${script}] target: ${target}`);
+  console.log(`[${script}] target: ${target || '(DATABASE_URL not set or unreadable)'}`);
   if (nonEmpty.length === 0) return;
 
-  const host = seedHost();
-  if (host && process.env.SEED_WIPE_CONFIRM === host) {
+  if (target && process.env.SEED_WIPE_CONFIRM === target) {
     console.warn(`[${script}] SEED_WIPE_CONFIRM matches — wiping existing data on ${target}.`);
     return;
   }
 
   const found = nonEmpty.map(([table, n]) => `${n} ${table}`).join(', ');
   throw new Error(
-    `[${script}] refused: ${target} already holds ${found}, and this script deletes them.\n` +
+    `[${script}] refused: ${target || 'this database'} already holds ${found}, and this script deletes them.\n` +
       `If this is really the database you mean to wipe, run it again with\n` +
-      `  SEED_WIPE_CONFIRM=${host || '<database host>'}\n` +
+      `  SEED_WIPE_CONFIRM=${target || '<user>@<host>:<port>/<database>'}\n` +
       `Never against the live database.`
   );
 }

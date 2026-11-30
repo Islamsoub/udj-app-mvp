@@ -8,7 +8,9 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertSafeToWipe, seedPassword, seedTarget } from '../prisma/seed-guard';
 
-const LIVE = 'postgresql://postgres.abc:s3cret@aws-0-eu-central-1.pooler.supabase.com:6543/postgres';
+const LIVE = 'postgresql://postgres.prodref:s3cret@aws-0-eu-central-1.pooler.supabase.com:6543/postgres';
+const STAGING = 'postgresql://postgres.stagingref:other@aws-0-eu-central-1.pooler.supabase.com:6543/postgres';
+const LIVE_TARGET = 'postgres.prodref@aws-0-eu-central-1.pooler.supabase.com:6543/postgres';
 
 beforeEach(() => {
   process.env.DATABASE_URL = LIVE;
@@ -16,8 +18,8 @@ beforeEach(() => {
   delete process.env.SEED_STUDENT_PASSWORD;
 });
 
-test('target names host and database, never the credentials', () => {
-  assert.equal(seedTarget(), 'aws-0-eu-central-1.pooler.supabase.com/postgres');
+test('target names project, host, port and database, never the password', () => {
+  assert.equal(seedTarget(), LIVE_TARGET);
   assert.ok(!seedTarget().includes('s3cret'));
 });
 
@@ -26,7 +28,7 @@ test('an empty database seeds without confirmation', () => {
 });
 
 test('a database with data is refused', () => {
-  assert.throws(() => assertSafeToWipe('seed', { students: 7, admins: 6 }), /refused: .*7 students, 6 admins/);
+  assert.throws(() => assertSafeToWipe('seed', { students: 7, grades: 68 }), /refused: .*7 students, 68 grades/);
 });
 
 test('the refusal message does not leak the password', () => {
@@ -41,9 +43,22 @@ test('a wrong confirmation is still refused', () => {
   assert.throws(() => assertSafeToWipe('seed', { students: 1 }), /refused/);
 });
 
-test('confirming the exact host lets it through', () => {
+test('the host alone is not enough (every project in a region shares it)', () => {
   process.env.SEED_WIPE_CONFIRM = 'aws-0-eu-central-1.pooler.supabase.com';
+  assert.throws(() => assertSafeToWipe('seed', { students: 1 }), /refused/);
+});
+
+test('confirming the exact target lets it through', () => {
+  process.env.SEED_WIPE_CONFIRM = LIVE_TARGET;
   assert.doesNotThrow(() => assertSafeToWipe('seed', { students: 1 }));
+});
+
+test('a confirmation left set for staging does not wipe production', () => {
+  process.env.DATABASE_URL = STAGING;
+  process.env.SEED_WIPE_CONFIRM = seedTarget();
+  assert.doesNotThrow(() => assertSafeToWipe('seed', { students: 1 }));
+  process.env.DATABASE_URL = LIVE;
+  assert.throws(() => assertSafeToWipe('seed', { students: 1 }), /refused/);
 });
 
 test('password: from the environment when set', () => {

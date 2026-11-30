@@ -388,8 +388,9 @@ run the seed, or a random one the seed prints once at the end. It is never
 written in the repository, which is public.
 
 `npm run seed` deletes every table first. It refuses to run against a database
-that already holds students, admins or grades unless `SEED_WIPE_CONFIRM` is set
-to that database's host — never do this against the live database
+that already holds students, grades or news unless `SEED_WIPE_CONFIRM` is set
+to the exact target it prints (`<user>@<host>:<port>/<database>` — on Supabase
+the user names the project) — never do this against the live database
 (`backend/prisma/seed-guard.ts`).
 
 | Name | Student ID | Programme | Faculty | Level | Sem. |
