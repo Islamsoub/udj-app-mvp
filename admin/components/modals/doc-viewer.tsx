@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { FileText, ZoomIn, ZoomOut } from 'lucide-react';
+import { ExternalLink, FileText, ZoomIn, ZoomOut } from 'lucide-react';
 import { Modal } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useModal } from '@/hooks/use-modal';
@@ -107,6 +107,21 @@ export function DocViewer({ record }: { record: AttendanceRecordRow }) {
         </div>
       </div>
       <div className="mt-3 text-center font-mono text-[11px] text-ink3">{filename}</div>
+      {/* Always a way to the file itself: the frame can stay blank (a browser
+          that won't show PDFs inline, a storage host that refuses framing),
+          and an unrecognised file type has no preview at all. */}
+      {url && (
+        <div className="mt-1 text-center">
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-jade-text hover:underline"
+          >
+            Ouvrir dans un nouvel onglet <ExternalLink size={13} />
+          </a>
+        </div>
+      )}
       {record.justificationReason && (
         <div className="mt-2 text-center text-[13px] text-ink2">{record.justificationReason}</div>
       )}
