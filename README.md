@@ -30,7 +30,7 @@ Unipocket is a mobile student portal built for **Université de Djibouti (UDJ)**
 - **Bilingual** — Full French + Arabic support with RTL layout switching
 - **Dark mode** — System-aware theming with manual override (light/dark/system)
 - **Crash reporting** — Sentry integration (production/preview only, PII stripped)
-- **Unified press system** — `PressBox` drives every tappable surface with tier-based scale, shadow, wash, and haptics
+- **Unified press system** — `PressBox` drives every tappable surface with tier-based scale, shadow and wash
 - **Low-end device targeting** — Optimized for Android API 24+ (Android 7.0), APK under 30MB
 
 ---
@@ -128,7 +128,6 @@ Unipocket is a mobile student portal built for **Université de Djibouti (UDJ)**
 | expo-crypto | On-device SQLCipher key generation |
 | expo-local-authentication | Biometric login (fingerprint/face) |
 | expo-image-picker | Justification photo upload |
-| expo-haptics | Press feedback (PressBox tiers) |
 | expo-notifications | Push notifications (Expo Push) |
 | @sentry/react-native | Crash reporting (production/preview only) |
 | react-native-qrcode-svg | Rotating QR student ID |

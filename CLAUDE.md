@@ -310,13 +310,13 @@ Bottom-sheet modals (not routes — rendered in-screen): Course Detail Sheet, Gr
 
 All tappable surfaces use the `PressBox` component (components/PressBox.tsx) —
 never raw `Pressable`/`TouchableOpacity` in screens. It centralizes the
-press animation (scale + shadow + color wash) and haptics on the UI thread,
+press animation (scale + shadow + color wash) on the UI thread,
 and respects the OS "reduce motion" setting automatically.
 
 Five tiers (the `tier` prop, default `button`):
-1. lift   — scale 1.02, grows + deepens shadow, selection haptic. Cards/tiles
+1. lift   — scale 1.02, grows + deepens shadow. Cards/tiles
             that "lift" toward the user (agenda cards, stat cards, quick tiles).
-2. settle — scale 0.98, sinks + softens shadow, selection haptic. Surfaces that
+2. settle — scale 0.98, sinks + softens shadow. Surfaces that
             press inward.
 3. button — scale 0.965 + 6% wash. Primary/secondary buttons, CTAs (default).
 4. icon   — scale 0.90 + 6% wash. Small icon buttons (bell, back, calc).
@@ -324,8 +324,8 @@ Five tiers (the `tier` prop, default `button`):
             segmented controls, list rows.
 
 Rules:
-- Haptics fire only on lift/settle (Haptics.selectionAsync), and only when
-  reduce-motion is off.
+- No haptics. A touch never vibrates: a buzz on touch-down fired on every
+  scroll that started on a card, and it was removed (Islam, 2026-11-30).
 - Extend small targets to 44×44 with `hitSlop`, never by inflating the box.
 - The color wash uses `colors.pressWash` from theme — never a hardcoded overlay.
 

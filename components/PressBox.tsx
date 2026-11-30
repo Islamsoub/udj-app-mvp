@@ -16,7 +16,6 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import * as Haptics from 'expo-haptics';
 import { useColors } from '@/hooks/useColors';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -121,10 +120,6 @@ export function PressBox({
     if (disabled) return;
 
     const rm = reduceMotionRef.current;
-
-    if ((tier === 'lift' || tier === 'settle') && !rm) {
-      Haptics.selectionAsync();
-    }
 
     if (rm) {
       overlaySV.value = withTiming(0.04, { duration: IN_DUR });
