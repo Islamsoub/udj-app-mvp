@@ -1,5 +1,5 @@
 import { Expo, ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk';
-import { NotificationType, Prisma } from '@prisma/client';
+import { NotificationType, Prisma, StudentStatus } from '@prisma/client';
 import prisma from './prisma';
 
 const expo = new Expo();
@@ -39,9 +39,12 @@ export async function sendPushNotifications(
     if (recipientIds.length === 0) return { sent: 0, failed: 0 };
   }
 
-  // Get all push tokens for the remaining students
+  // Device tokens of the remaining students, active accounts only. A
+  // suspended or graduated student gets 403 on every request
+  // (middleware/auth.ts), so a push would open an app that cannot show what it
+  // announces — and a suspension must not keep the phone buzzing.
   const tokens = await prisma.pushToken.findMany({
-    where: { studentId: { in: recipientIds } },
+    where: { studentId: { in: recipientIds }, student: { status: StudentStatus.ACTIVE } },
     select: { token: true, studentId: true },
   });
 
