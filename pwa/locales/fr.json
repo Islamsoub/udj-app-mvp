@@ -55,13 +55,7 @@
     "invalid": "Code non reconnu",
     "invalid_hint": "Ce code n'a pas été émis par Unipocket, ou il a été modifié.",
     "inactive": "Carte non valable",
-    "inactive_hint": "Le code est authentique, mais cet étudiant n'est plus inscrit.",
-    "status_suspended": "Suspendu",
-    "status_graduated": "Diplômé",
-    "kind_live": "Code en direct",
-    "kind_offline": "Code hors ligne",
-    "offline_hint": "Affiché sans connexion. Valable 24 h, il peut provenir d'une capture d'écran : comparez la photo.",
-    "issued_at": "Émis le {{date}} à {{time}}",
+    "inactive_hint": "Cette carte ne peut pas être acceptée. L'étudiant peut se renseigner auprès de la scolarité.",
     "checked_at": "Vérifié à {{time}}",
     "matricule": "Matricule",
     "programme": "Filière",
@@ -76,7 +70,7 @@
     "error_hint": "Le serveur ne répond pas. Réessayez dans un instant.",
     "retry": "Réessayer",
     "too_many": "Trop de vérifications. Patientez une minute.",
-    "privacy": "Cette page n'affiche que ce que montre la carte. Rien n'est enregistré sur cet appareil."
+    "privacy": "Cette page n'affiche que ce que montre la carte, et seulement pour une carte valide. Elle ne demande aucun compte."
   },
   "nav": {
     "dashboard": "Accueil",

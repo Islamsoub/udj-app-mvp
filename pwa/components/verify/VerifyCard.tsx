@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { fmtLtr } from '@/lib/bidi';
 import { ApiError } from '@/lib/api-client';
@@ -11,7 +11,7 @@ import styles from './verify.module.css';
 type State =
   | { phase: 'idle' }
   | { phase: 'checking' }
-  | { phase: 'done'; verdict: CardVerdict }
+  | { phase: 'done'; verdict: CardVerdict; n: number }
   | { phase: 'error'; tooMany: boolean; code: string };
 
 const TZ = 'Africa/Djibouti';
@@ -29,12 +29,21 @@ export function VerifyCard() {
   const [state, setState] = useState<State>({ phase: 'idle' });
   const [pasted, setPasted] = useState('');
 
+  // Only the latest check may write the screen. A scan made while an earlier
+  // one is still waiting (a cold server can take 30-50 s) must never be
+  // overwritten when the earlier answer finally arrives — that would show the
+  // previous card's verdict for the person now at the desk.
+  const latest = useRef(0);
   const check = useCallback(async (code: string) => {
+    const n = ++latest.current;
     setState({ phase: 'checking' });
     try {
-      setState({ phase: 'done', verdict: await verifyCardCode(code) });
+      const verdict = await verifyCardCode(code);
+      if (n === latest.current) setState({ phase: 'done', verdict, n });
     } catch (err) {
-      setState({ phase: 'error', tooMany: err instanceof ApiError && err.status === 429, code });
+      if (n === latest.current) {
+        setState({ phase: 'error', tooMany: err instanceof ApiError && err.status === 429, code });
+      }
     }
   }, []);
 
@@ -91,7 +100,8 @@ export function VerifyCard() {
             </div>
           )}
 
-          {state.phase === 'done' && <Verdict verdict={state.verdict} />}
+          {/* keyed per check, so nothing (a failed photo) carries over between cards */}
+          {state.phase === 'done' && <Verdict key={state.n} verdict={state.verdict} />}
 
           <form className={styles.paste} onSubmit={onPaste}>
             <label className={styles.label} htmlFor="card-code">
@@ -126,10 +136,6 @@ function Verdict({ verdict }: { verdict: CardVerdict }) {
   const locale = lang === 'ar' ? 'ar-u-nu-latn' : 'fr-FR';
   const time = (iso: string) =>
     new Intl.DateTimeFormat(locale, { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
-  const date = (iso: string) =>
-    new Intl.DateTimeFormat(locale, { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' }).format(
-      new Date(iso)
-    );
   const s = verdict.student;
   const tone = verdict.valid ? styles.good : verdict.reason === 'expired' ? styles.warn : styles.bad;
   const title = verdict.valid
@@ -146,8 +152,6 @@ function Verdict({ verdict }: { verdict: CardVerdict }) {
       : verdict.reason === 'inactive'
         ? t('verify.inactive_hint')
         : t('verify.invalid_hint');
-  const statusLabel =
-    s?.status === 'SUSPENDED' ? t('verify.status_suspended') : s?.status === 'GRADUATED' ? t('verify.status_graduated') : null;
 
   return (
     <>
@@ -157,7 +161,6 @@ function Verdict({ verdict }: { verdict: CardVerdict }) {
         </span>
         <p className={styles.verdictTitle}>{title}</p>
         {hint && <p className={styles.hint}>{hint}</p>}
-        {statusLabel && <p className={styles.status}>{statusLabel}</p>}
       </div>
 
       {s && (
@@ -177,16 +180,6 @@ function Verdict({ verdict }: { verdict: CardVerdict }) {
             <dt>{t('verify.faculty')}</dt>
             <dd>{lang === 'ar' && s.faculty.nameAr ? s.faculty.nameAr : s.faculty.nameFr}</dd>
           </dl>
-        </div>
-      )}
-
-      {s && verdict.kind && verdict.issuedAt && (
-        <div className={verdict.kind === 'offline' ? styles.offlineNote : styles.meta}>
-          <p>
-            <strong>{verdict.kind === 'offline' ? t('verify.kind_offline') : t('verify.kind_live')}</strong> ·{' '}
-            {t('verify.issued_at', { date: date(verdict.issuedAt), time: time(verdict.issuedAt) })}
-          </p>
-          {verdict.kind === 'offline' && <p>{t('verify.offline_hint')}</p>}
         </div>
       )}
 

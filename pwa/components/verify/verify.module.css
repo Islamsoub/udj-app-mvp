@@ -113,14 +113,6 @@
   font-weight: 800;
 }
 
-.status {
-  margin: 4px 0 0;
-  font-size: 13px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
 .holder {
   display: flex;
   flex-direction: column;
@@ -170,29 +162,6 @@
   margin: 0;
   color: var(--ink);
   font-weight: 600;
-}
-
-.meta,
-.offlineNote {
-  padding: 10px 12px;
-  border-radius: var(--r-lg);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.meta {
-  background: var(--surface2);
-  color: var(--ink2);
-}
-
-.offlineNote {
-  background: var(--warning-bg);
-  color: var(--warning-ink);
-}
-
-.meta p,
-.offlineNote p {
-  margin: 0;
 }
 
 .checked {
