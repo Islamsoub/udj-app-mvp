@@ -24,7 +24,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { useModal } from '@/hooks/use-modal';
 import { useToast } from '@/hooks/use-toast';
 import { useAdminRole } from '@/hooks/use-admin';
-import { useCurrentSemester } from '@/hooks/queries/use-academics';
+import { useCurrentSemester, useSemesters } from '@/hooks/queries/use-academics';
 import {
   useCreateCategory,
   useDeleteCategory,
@@ -37,8 +37,9 @@ import {
   useUpdateGradeFormula,
   useUpdateJustificationDeadline,
 } from '@/hooks/queries/use-settings';
-import { cn, apiErrorMessage } from '@/lib/utils';
+import { cn, apiErrorMessage, fmtDate } from '@/lib/utils';
 import type { NewsCategory } from '@/lib/types';
+import { nextSemesterAfter, semesterHasEnded } from '@/lib/semester';
 
 /**
  * Settings (impl spec §26; Pass C-2 change-set §30.9) — SUPER_ADMIN only. Adds
@@ -280,6 +281,8 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const { data: settings } = useSettings();
   const currentSemester = useCurrentSemester();
+  const { data: allSemesters } = useSemesters();
+  const nextAfterCurrent = currentSemester ? nextSemesterAfter(currentSemester, allSemesters ?? []) : undefined;
   const updateGradeFormula = useUpdateGradeFormula();
   const updateAttendanceThreshold = useUpdateAttendanceThreshold();
   const updateJustificationDeadline = useUpdateJustificationDeadline();
@@ -359,8 +362,16 @@ export default function SettingsPage() {
             title="Semestre en cours"
             desc="Déterminé automatiquement par les dates des semestres"
           >
-            <div className="text-[13.5px] font-semibold text-ink">
+            <div className="text-end text-[13.5px] font-semibold text-ink">
               {currentSemester ? `${currentSemester.label} — ${currentSemester.academicYear}` : 'Aucun semestre'}
+              {currentSemester && semesterHasEnded(currentSemester) && (
+                <div className="mt-[2px] text-[12px] font-medium text-amber-on-tint">
+                  Terminé le {fmtDate(currentSemester.endDate)} ·{' '}
+                  {nextAfterCurrent
+                    ? `${nextAfterCurrent.label} commence le ${fmtDate(nextAfterCurrent.startDate)}`
+                    : 'ajoutez le semestre suivant'}
+                </div>
+              )}
             </div>
           </SettingsRow>
           <SettingsRow title="Année universitaire">
