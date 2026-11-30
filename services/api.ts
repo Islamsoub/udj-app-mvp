@@ -526,8 +526,9 @@ export interface PreferencesPayload {
 export const patchPreferences = (payload: PreferencesPayload) =>
   instance.patch('/student/preferences', payload).then((r) => r.data);
 
-export const getQrToken = () =>
-  instance.get<QrTokenResponse>('/student/qr-token').then((r) => r.data);
+/** The current minute's card code plus the next day of codes (utils/cardCode.ts). */
+export const getQrTokenBatch = () =>
+  instance.get<QrTokenResponse>('/student/qr-token', { params: { batch: 1 } }).then((r) => r.data);
 
 /**
  * POST /verify/card — the public student-card check (no sign-in needed; the
@@ -539,7 +540,6 @@ export const verifyCardCode = (code: string) =>
 export interface CardVerdict {
   valid: boolean;
   reason?: 'expired' | 'invalid' | 'inactive';
-  kind?: 'live' | 'offline';
   issuedAt?: string;
   expiresAt?: string;
   checkedAt: string;

@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { fonts, fz, lightColors, radius, sizing, spacing, elevation, withAlpha, type Palette } from '@/constants/theme';
 import { useColors } from '@/hooks/useColors';
 import { PressBox } from '@/components/PressBox';
-import { secondsLeft as secondsLeftOf, type CardCode } from '@/utils/cardCode';
+import { codeAt, secondsLeft as secondsLeftOf, type CardBatch } from '@/utils/cardCode';
 
 // White text/strokes sit on the jade gradient — must stay white in both themes.
 const BRAND_FG = lightColors.surface;
@@ -22,7 +22,8 @@ const GRADIENT_END = { x: 0.83, y: 1 };
 
 const COLLAPSED_HEIGHT = 202;
 const EXPANDED_HEIGHT = 340;
-const CYCLE_SECONDS = 55;
+// Each code is valid for one minute of clock time (utils/cardCode.ts).
+const CYCLE_SECONDS = 60;
 
 const QR_MINI_SIZE = 54;
 const QR_FULL_SIZE = 160;
@@ -37,8 +38,8 @@ interface StudentCardProps {
   name: string;
   id: string;
   programme: string;
-  /** Live (60 s) or offline (24 h) signed code; null before any was fetched. */
-  cardCode: CardCode | null;
+  /** The stored day of signed minute codes (utils/cardCode.ts); null when none. */
+  cardBatch: CardBatch | null;
 }
 
 function getInitials(name: string): string {
@@ -48,7 +49,7 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export function StudentCard({ name, id, programme, cardCode }: StudentCardProps) {
+export function StudentCard({ name, id, programme, cardBatch }: StudentCardProps) {
   const { t } = useTranslation();
   const { colors } = useColors();
 
@@ -63,23 +64,16 @@ export function StudentCard({ name, id, programme, cardCode }: StudentCardProps)
 
   const [expanded, setExpanded] = useState(false);
   const heightAnim = useRef(new Animated.Value(COLLAPSED_HEIGHT)).current;
-  // Counted from the code's own expiry, not a fixed cycle, so the ring and
-  // the pill tell the truth even when a refresh comes late.
-  const [now, setNow] = useState(() => new Date());
+  // Ticks every second: the shown code is the current minute's one from the
+  // stored batch, so it changes on the minute with no network call, offline
+  // included. The ring and the pill count down to that minute's end.
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const intv = setInterval(() => setNow(new Date()), 1000);
+    const intv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(intv);
   }, []);
-  const isOffline = cardCode?.kind === 'offline';
-  const secondsLeft = cardCode && !isOffline ? Math.min(CYCLE_SECONDS, secondsLeftOf(cardCode, now)) : 0;
-  const offlineUntil =
-    cardCode && isOffline
-      ? new Date(cardCode.expiresAt).toLocaleTimeString(I18nManager.isRTL ? 'ar-u-nu-latn' : 'fr-FR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hourCycle: 'h23',
-        })
-      : '';
+  const code = codeAt(cardBatch, now);
+  const secondsLeft = code ? Math.min(CYCLE_SECONDS, secondsLeftOf(code, now)) : 0;
 
   useEffect(() => {
     if (expanded) {
@@ -105,7 +99,7 @@ export function StudentCard({ name, id, programme, cardCode }: StudentCardProps)
 
   // No fallback to the bare matricule: anyone can turn that into a QR code,
   // and no scanner can check it. Until a first code is fetched, say so.
-  const qrValue = cardCode?.value ?? null;
+  const qrValue = code?.value ?? null;
   const dashOffset = RING_CIRC * (1 - secondsLeft / CYCLE_SECONDS);
   const countdownLabel = `00:${String(secondsLeft).padStart(2, '0')}`;
   const initials = getInitials(name);
@@ -139,11 +133,7 @@ export function StudentCard({ name, id, programme, cardCode }: StudentCardProps)
                 )}
               </View>
 
-              {isOffline ? (
-                <Text style={styles.countdownMono} numberOfLines={1}>
-                  {t('profile.card.offline_until', { time: offlineUntil })}
-                </Text>
-              ) : qrValue ? (
+              {qrValue ? (
               <View style={styles.countdownRow}>
                 <Svg width={RING_SIZE} height={RING_SIZE}>
                   <Circle
@@ -202,13 +192,15 @@ export function StudentCard({ name, id, programme, cardCode }: StudentCardProps)
                 <View style={styles.accessInfo}>
                   <View style={styles.validPill}>
                     <View style={styles.validDot} />
-                    <Text style={styles.validPillText} numberOfLines={1}>
-                      {!qrValue
-                        ? t('profile.card.no_code_short')
-                        : isOffline
-                          ? t('profile.card.offline_until', { time: offlineUntil })
-                          : t('profile.card.valid_expires', { seconds: secondsLeft })}
-                    </Text>
+                    {qrValue ? (
+                      <Text style={styles.validPillText} numberOfLines={1}>
+                        {t('profile.card.valid_expires', { seconds: secondsLeft })}
+                      </Text>
+                    ) : (
+                      <Text style={[styles.validPillText, styles.textLang]} numberOfLines={1}>
+                        {t('profile.card.no_code_short')}
+                      </Text>
+                    )}
                   </View>
                   <Text style={styles.tapHint} numberOfLines={1}>
                     {t('profile.card.tap_expand')}
@@ -366,6 +358,10 @@ const makeStyles = (colors: Palette, cardTextDim: string) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.sp12,
+  },
+  // Words only (no numbers): Noto Naskh Arabic in Arabic mode.
+  textLang: {
+    fontFamily: I18nManager.isRTL ? fonts.arabic : fonts.sans,
   },
   qrMissingText: {
     fontSize: fz(13),

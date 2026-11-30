@@ -1,41 +1,40 @@
-import * as SecureStore from 'expo-secure-store';
-import { getQrToken } from '@/services/api';
-import { liveCode, offlineCode, usableOffline, type CardCode } from '@/utils/cardCode';
+import { getQrTokenBatch } from '@/services/api';
+import { deleteAllCardCodes, getCardCodes, saveCardCodes } from '@/services/db';
+import { useAuthStore } from '@/stores/authStore';
+import { batchFrom, type CardBatch } from '@/utils/cardCode';
 
-// The student card's QR code: the live one from the server when online, the
-// stored 24 h offline one when not (utils/cardCode.ts explains both).
-//
-// The offline code is a credential for a day, so it lives in SecureStore, not
-// SQLite or AsyncStorage, and logout deletes it (clearCardCode).
+// The student card's stored minute codes (utils/cardCode.ts explains the
+// scheme). They live in the encrypted database (SQLCipher), one row per
+// student: a day of codes is ~35 KB, past SecureStore's 2 KB value limit.
+// Rows are keyed by student, so a phone that changes hands never shows one
+// student's codes on another's card, and logout deletes them all.
 
-const OFFLINE_CARD_KEY = 'card_offline_code_v1';
-
-/** Live code from the server; the offline one is stored on the way. */
-export async function fetchCardCode(): Promise<CardCode> {
-  const res = await getQrToken();
-  const offline = offlineCode(res);
-  if (offline) {
-    try {
-      await SecureStore.setItemAsync(OFFLINE_CARD_KEY, JSON.stringify(offline));
-    } catch {
-      // Not fatal: the live code is still shown; offline just has nothing new.
-    }
-  }
-  return liveCode(res);
-}
-
-/** The stored offline code if it is still valid, else null. */
-export async function loadOfflineCardCode(): Promise<CardCode | null> {
+/** The stored batch of this student, or null. */
+export async function loadCardBatch(studentId: string): Promise<CardBatch | null> {
   try {
-    return usableOffline(await SecureStore.getItemAsync(OFFLINE_CARD_KEY));
+    return await getCardCodes(studentId);
   } catch {
     return null;
   }
 }
 
-export async function clearCardCode(): Promise<void> {
+/**
+ * Downloads the next day of codes for this student and stores them.
+ * Nothing is stored if, by the time the answer arrives, this student is no
+ * longer the one signed in (logged out, or someone else signed in meanwhile).
+ */
+export async function refillCardBatch(studentId: string): Promise<CardBatch | null> {
+  const res = await getQrTokenBatch();
+  const batch = batchFrom(res, Date.now());
+  if (!batch) return null;
+  if (useAuthStore.getState().student?.id !== studentId) return null;
+  await saveCardCodes(studentId, batch);
+  return batch;
+}
+
+export async function clearCardCodes(): Promise<void> {
   try {
-    await SecureStore.deleteItemAsync(OFFLINE_CARD_KEY);
+    await deleteAllCardCodes();
   } catch {
     // Logout must not fail on this.
   }

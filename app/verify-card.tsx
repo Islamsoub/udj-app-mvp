@@ -1,5 +1,6 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, StatusBar, ScrollView, Image, Linking, ActivityIndicator } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, StyleSheet, StatusBar, ScrollView, Image, Linking, ActivityIndicator, AppState } from 'react-native';
+import { isAxiosError } from 'axios';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -26,11 +27,16 @@ type Phase =
   | { kind: 'checking' }
   | { kind: 'result'; verdict: CardVerdict }
   | { kind: 'foreign' }
-  | { kind: 'error' };
+  | { kind: 'error'; tooMany: boolean };
 
-// A card QR is a link with the token after "#t=", or a bare JWT (older builds).
-const looksLikeCard = (data: string) =>
-  /[#?&]t=[A-Za-z0-9_\-.]+/.test(data) || /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(data.trim());
+// A card QR is the check page's own link, or a bare code (backend
+// utils/studentCard.ts). Any other QR — a website, a video link — is answered
+// here without sending it to the server.
+const CARD_LINK = 'https://app.unipocket.io/verify#t=c2.';
+const looksLikeCard = (data: string) => {
+  const v = data.trim();
+  return v.startsWith(CARD_LINK) || /^c2\.[0-9a-f-]{36}\./.test(v);
+};
 
 export default function VerifyCardScreen() {
   const router = useRouter();
@@ -39,7 +45,15 @@ export default function VerifyCardScreen() {
   const isAr = i18n.language === 'ar';
   const { colors, isDark } = useColors();
   const styles = useMemo(() => makeStyles(colors, isAr), [colors, isAr]);
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  // The hook reads the permission once. Coming back from the phone's settings
+  // (after "Ouvrir les réglages"), read it again.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void getPermission();
+    });
+    return () => sub.remove();
+  }, [getPermission]);
   const [phase, setPhase] = useState<Phase>({ kind: 'scanning' });
   // onBarcodeScanned can fire several times for one frame burst; only the
   // first read of a scan counts.
@@ -55,8 +69,8 @@ export default function VerifyCardScreen() {
     setPhase({ kind: 'checking' });
     try {
       setPhase({ kind: 'result', verdict: await verifyCardCode(data) });
-    } catch {
-      setPhase({ kind: 'error' });
+    } catch (err) {
+      setPhase({ kind: 'error', tooMany: isAxiosError(err) && err.response?.status === 429 });
     }
   }, []);
 
@@ -121,7 +135,11 @@ export default function VerifyCardScreen() {
               <View style={[styles.verdict, { backgroundColor: colors.dangerLight }]}>
                 <Ionicons name="close-circle-outline" size={44} color={colors.danger} />
                 <Text style={[styles.verdictTitle, { color: colors.danger }]}>
-                  {phase.kind === 'foreign' ? t('verifyCard.invalid') : t('verifyCard.error')}
+                  {phase.kind === 'foreign'
+                    ? t('verifyCard.invalid')
+                    : phase.tooMany
+                      ? t('verifyCard.too_many')
+                      : t('verifyCard.error')}
                 </Text>
                 {phase.kind === 'foreign' && (
                   <Text style={[styles.verdictHint, { color: colors.danger }]}>{t('verifyCard.not_unipocket')}</Text>
@@ -168,12 +186,8 @@ function VerdictView({
         : null;
 
   const locale = lang === 'ar' ? 'ar-u-nu-latn' : 'fr-FR';
-  const when = verdict.issuedAt ? new Date(verdict.issuedAt) : null;
-  const issued = when
-    ? t('verifyCard.issued_at', {
-        date: when.toLocaleDateString(locale, { day: 'numeric', month: 'short' }),
-        time: when.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
-      })
+  const checked = Number.isFinite(Date.parse(verdict.checkedAt))
+    ? new Date(verdict.checkedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     : null;
 
   return (
@@ -200,29 +214,18 @@ function VerdictView({
             {s.firstName} {s.lastName}
           </Text>
           <Fact label={t('verifyCard.matricule')} value={s.studentIdDisplay} mono styles={styles} />
-          <Fact
-            label={t('verifyCard.programme')}
-            value={`${localName(s.programme, lang)} · ${t('verifyCard.semester', { n: s.currentSemester })}`}
-            styles={styles}
-          />
+          <Fact label={t('verifyCard.programme')} styles={styles}>
+            {localName(s.programme, lang)} · {t('verifyCard.semester_label')}{' '}
+            <Text style={styles.number}>{s.currentSemester}</Text>
+          </Fact>
           <Fact label={t('verifyCard.faculty')} value={localName(s.faculty, lang)} styles={styles} />
         </View>
       )}
 
-      {s && verdict.kind && issued && (
-        <View
-          style={[
-            styles.kindNote,
-            { backgroundColor: verdict.kind === 'offline' ? colors.warningLight : colors.surface2 },
-          ]}
-        >
-          <Text style={[styles.kindText, verdict.kind === 'offline' && { color: colors.warningDeep }]}>
-            {verdict.kind === 'offline' ? t('verifyCard.kind_offline') : t('verifyCard.kind_live')} · {issued}
-          </Text>
-          {verdict.kind === 'offline' && (
-            <Text style={[styles.kindText, { color: colors.warningDeep }]}>{t('verifyCard.offline_hint')}</Text>
-          )}
-        </View>
+      {checked && (
+        <Text style={styles.checked}>
+          {t('verifyCard.checked_at')} <Text style={styles.number}>{checked}</Text>
+        </Text>
       )}
     </>
   );
@@ -233,18 +236,20 @@ function Fact({
   value,
   mono = false,
   styles,
+  children,
 }: {
   label: string;
-  value: string;
+  value?: string;
   mono?: boolean;
   styles: ReturnType<typeof makeStyles>;
+  children?: React.ReactNode;
 }) {
   return (
     <View style={styles.factRow}>
       <Text style={styles.factLabel}>{label}</Text>
       {/* Numbers and IDs stay in Plus Jakarta Sans / mono in both languages. */}
       <Text style={[styles.factValue, mono && styles.factMono]} numberOfLines={2}>
-        {value}
+        {children ?? value}
       </Text>
     </View>
   );
@@ -377,7 +382,8 @@ const makeStyles = (colors: Palette, isAr: boolean) => {
     factLabel: { width: 96, fontSize: fz(13), fontFamily: text, color: colors.textSecondary },
     factValue: { flex: 1, fontSize: fz(13), fontWeight: '600', fontFamily: text, color: colors.textPrimary },
     factMono: { fontFamily: isAr ? fonts.sans : fonts.mono, fontWeight: '400' },
-    kindNote: { padding: spacing.sp12, borderRadius: radius.rMd, gap: spacing.sp4 },
-    kindText: { fontSize: fz(12), fontFamily: text, color: colors.textSecondary, lineHeight: fz(18) },
+    checked: { fontSize: fz(12), fontFamily: text, color: colors.textSecondary, textAlign: 'center' },
+    // Numbers inside language text: always Plus Jakarta Sans (CLAUDE.md).
+    number: { fontFamily: fonts.sans },
   });
 };

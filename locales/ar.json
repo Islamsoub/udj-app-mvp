@@ -274,9 +274,8 @@
       "collapse_hint": "اضغط للتصغير",
       "valid_expires": "صالح · تنتهي خلال {{seconds}}ث",
       "tap_expand": "اضغط للتوسيع",
-      "no_code": "اتصل بالإنترنت مرة واحدة لتفعيل بطاقتك.",
-      "no_code_short": "فعّل البطاقة عبر الإنترنت",
-      "offline_until": "رمز دون اتصال · صالح حتى {{time}}"
+      "no_code": "اتصل بالإنترنت لعرض بطاقتك.",
+      "no_code_short": "يلزم الاتصال"
     },
     "section": {
       "academic": "المعلومات الأكاديمية",
@@ -783,16 +782,14 @@
     "inactive_hint": "الرمز أصلي، لكن الطالب لم يعد مسجلًا.",
     "status_suspended": "موقوف",
     "status_graduated": "متخرج",
-    "kind_live": "رمز مباشر",
-    "kind_offline": "رمز دون اتصال",
-    "offline_hint": "صالح لمدة 24 ساعة وقد يكون لقطة شاشة: قارن الصورة.",
-    "issued_at": "صدر في {{date}} الساعة {{time}}",
     "matricule": "الرقم الجامعي",
     "programme": "التخصص",
     "faculty": "الكلية",
-    "semester": "الفصل {{n}}",
     "not_unipocket": "رمز QR هذا ليس بطاقة Unipocket.",
     "error": "تعذر التحقق. تحقق من الاتصال وأعد المحاولة.",
-    "scan_again": "مسح بطاقة أخرى"
+    "scan_again": "مسح بطاقة أخرى",
+    "too_many": "عمليات تحقق كثيرة. انتظر دقيقة.",
+    "checked_at": "تم التحقق الساعة",
+    "semester_label": "الفصل"
   }
 }

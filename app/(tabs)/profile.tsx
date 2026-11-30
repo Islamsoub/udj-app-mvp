@@ -31,8 +31,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { DevSwitcher } from '@/components/ui/DevSwitcher';
 import { useAuthStore } from '@/stores/authStore';
 import { getStudentMe } from '@/services/api';
-import { fetchCardCode, loadOfflineCardCode } from '@/services/studentCard';
-import type { CardCode } from '@/utils/cardCode';
+import { loadCardBatch, refillCardBatch } from '@/services/studentCard';
+import { needsRefill, type CardBatch } from '@/utils/cardCode';
+import { useNetworkStore } from '@/stores/networkStore';
 import type { StudentProfileCache } from '@/services/api';
 import { useOfflineQuery } from '@/hooks/useOfflineQuery';
 import { getStudentProfile, upsertProfile } from '@/services/db';
@@ -89,7 +90,7 @@ function QuickTile({
 
 interface ProfileBodyProps {
   student: StudentProfileCache | null;
-  cardCode: CardCode | null;
+  cardBatch: CardBatch | null;
   onPresencePress: () => void;
   onFacultyPress: () => void;
   onProgrammePress: () => void;
@@ -100,7 +101,7 @@ interface ProfileBodyProps {
 
 function ProfileBody({
   student,
-  cardCode,
+  cardBatch,
   onPresencePress,
   onFacultyPress,
   onProgrammePress,
@@ -144,7 +145,7 @@ function ProfileBody({
 
   return (
     <View style={styles.body}>
-      <StudentCard name={name} id={id} programme={filiere} cardCode={cardCode} />
+      <StudentCard name={name} id={id} programme={filiere} cardBatch={cardBatch} />
 
       {/* Quick-action tiles */}
       <View style={styles.tilesRow}>
@@ -342,8 +343,13 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const insets = useSafeAreaInsets();
 
-  const [cardCode, setCardCode] = useState<CardCode | null>(null);
-  const qrIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The card's stored minute codes (utils/cardCode.ts). Read from the device
+  // first, so the card shows at once and offline; refilled from the server
+  // when online and less than half a day is left. No per-minute network call:
+  // StudentCard picks the current minute's code from the batch itself.
+  const studentId = useAuthStore((s) => s.student?.id ?? null);
+  const isOnline = useNetworkStore((s) => s.isOnline);
+  const [cardBatch, setCardBatch] = useState<CardBatch | null>(null);
 
   const handleLogout = () => {
     Alert.alert(
@@ -389,28 +395,32 @@ export default function ProfileScreen() {
   // ─── QR token refresh (independent of profile hook) ────────────────────────
 
   useEffect(() => {
+    if (!studentId) {
+      setCardBatch(null);
+      return;
+    }
     let cancelled = false;
-    // Online: the live 60 s code (the 24 h offline one is stored on the way).
-    // Offline or failing: the stored offline code while it is still valid, so
-    // the card always shows something a scanner can check.
-    const fetchQr = () => {
-      fetchCardCode()
-        .then((code) => { if (!cancelled) setCardCode(code); })
-        .catch(async () => {
-          const offline = await loadOfflineCardCode();
-          if (cancelled) return;
-          setCardCode((current) =>
-            current?.kind === 'live' && Date.parse(current.expiresAt) > Date.now() ? current : offline,
-          );
-        });
+    const sync = async () => {
+      const stored = await loadCardBatch(studentId);
+      if (cancelled) return;
+      setCardBatch(stored);
+      if (!isOnline || !needsRefill(stored, Date.now())) return;
+      try {
+        const fresh = await refillCardBatch(studentId);
+        if (!cancelled && fresh) setCardBatch(fresh);
+      } catch {
+        // Offline after all, or the server is down: the stored codes (if any)
+        // stay on the card; with none, it asks for a connection.
+      }
     };
-    fetchQr();
-    qrIntervalRef.current = setInterval(fetchQr, 55000);
+    void sync();
+    // A screen left open for hours still refills before the codes run out.
+    const hourly = setInterval(() => void sync(), 60 * 60_000);
     return () => {
       cancelled = true;
-      if (qrIntervalRef.current) clearInterval(qrIntervalRef.current);
+      clearInterval(hourly);
     };
-  }, []);
+  }, [studentId, isOnline]);
 
   // ─── Derive screen state ────────────────────────────────────────────────────
 
@@ -469,7 +479,7 @@ export default function ProfileScreen() {
         {showBody && (
           <ProfileBody
             student={hook.data}
-            cardCode={cardCode}
+            cardBatch={cardBatch}
             onPresencePress={() => router.push('/attendance')}
             // Detail screens self-load from the store and treat `id` as an
             // optional guard, so navigate without it. The cache (hook.data)

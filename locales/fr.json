@@ -274,9 +274,8 @@
       "collapse_hint": "Appuyer pour réduire",
       "valid_expires": "Valide · expire dans {{seconds}}s",
       "tap_expand": "Appuyer pour agrandir",
-      "no_code": "Connectez-vous à internet une fois pour activer votre carte.",
-      "no_code_short": "Carte à activer en ligne",
-      "offline_until": "Code hors ligne · valable jusqu'à {{time}}"
+      "no_code": "Connectez-vous à internet pour afficher votre carte.",
+      "no_code_short": "Connexion requise"
     },
     "section": {
       "academic": "INFORMATIONS ACADEMIQUES",
@@ -783,16 +782,14 @@
     "inactive_hint": "Le code est authentique, mais l'étudiant n'est plus inscrit.",
     "status_suspended": "Suspendu",
     "status_graduated": "Diplômé",
-    "kind_live": "Code en direct",
-    "kind_offline": "Code hors ligne",
-    "offline_hint": "Valable 24 h, il peut provenir d'une capture : comparez la photo.",
-    "issued_at": "Émis le {{date}} à {{time}}",
     "matricule": "Matricule",
     "programme": "Filière",
     "faculty": "Faculté",
-    "semester": "Semestre {{n}}",
     "not_unipocket": "Ce QR code n'est pas une carte Unipocket.",
     "error": "Vérification impossible. Vérifiez la connexion et réessayez.",
-    "scan_again": "Scanner une autre carte"
+    "scan_again": "Scanner une autre carte",
+    "too_many": "Trop de vérifications. Patientez une minute.",
+    "checked_at": "Vérifié à",
+    "semester_label": "Semestre"
   }
 }
