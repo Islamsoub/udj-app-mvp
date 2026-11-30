@@ -364,8 +364,7 @@ function StaleSemesterNotice({ semester }: { semester: Semester }) {
   return (
     <div
       role="status"
-      className="flex items-start gap-2 rounded-[10px] bg-amber-bg px-3 py-[10px] text-[13px]"
-      style={{ color: 'var(--amber-on-tint)' }}
+      className="flex items-start gap-2 rounded-[10px] bg-amber-bg px-3 py-[10px] text-[13px] text-amber-on-tint"
     >
       <AlertTriangle size={15} className="mt-[2px] shrink-0" />
       <span>

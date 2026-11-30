@@ -363,7 +363,7 @@ export default function SettingsPage() {
             <div className="text-end text-[13.5px] font-semibold text-ink">
               {currentSemester ? `${currentSemester.label} — ${currentSemester.academicYear}` : 'Aucun semestre'}
               {currentSemester && semesterHasEnded(currentSemester) && (
-                <div className="mt-[2px] text-[12px] font-medium" style={{ color: 'var(--amber-on-tint)' }}>
+                <div className="mt-[2px] text-[12px] font-medium text-amber-on-tint">
                   Terminé le {fmtDate(currentSemester.endDate)} · ajoutez le semestre suivant
                 </div>
               )}
