@@ -369,7 +369,7 @@ const makeStyles = (colors: Palette, cardTextDim: string) => StyleSheet.create({
   },
   qrMissingText: {
     fontSize: fz(13),
-    fontFamily: fonts.sans,
+    fontFamily: I18nManager.isRTL ? fonts.arabic : fonts.sans,
     color: colors.textSecondary,
     textAlign: 'center',
   },

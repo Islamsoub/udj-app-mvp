@@ -35,9 +35,10 @@ const looksLikeCard = (data: string) =>
 export default function VerifyCardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isAr = i18n.language === 'ar';
   const { colors, isDark } = useColors();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = useMemo(() => makeStyles(colors, isAr), [colors, isAr]);
   const [permission, requestPermission] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>({ kind: 'scanning' });
   // onBarcodeScanned can fire several times for one frame burst; only the
@@ -253,15 +254,18 @@ function Fact({
 
 const VIEWFINDER_SIZE = 300;
 
-const makeStyles = (colors: Palette) =>
-  StyleSheet.create({
+// Language text in Noto Naskh Arabic in Arabic mode; names, numbers and the
+// matricule always in Plus Jakarta Sans (DM Mono for the matricule in French).
+const makeStyles = (colors: Palette, isAr: boolean) => {
+  const text = isAr ? fonts.arabic : fonts.sans;
+  return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.background },
     scroll: { flex: 1 },
     content: { paddingHorizontal: spacing.sp16, paddingTop: spacing.sp16, gap: spacing.sp16 },
     loader: { marginTop: spacing.sp48 },
     subtitle: {
       fontSize: fz(14),
-      fontFamily: fonts.sans,
+      fontFamily: text,
       color: colors.textSecondary,
       textAlign: 'center',
     },
@@ -285,7 +289,7 @@ const makeStyles = (colors: Palette) =>
     },
     aim: {
       fontSize: fz(13),
-      fontFamily: fonts.sans,
+      fontFamily: text,
       color: colors.textSecondary,
       textAlign: 'center',
     },
@@ -299,13 +303,13 @@ const makeStyles = (colors: Palette) =>
     panelTitle: {
       fontSize: fz(17),
       fontWeight: '700',
-      fontFamily: fonts.sans,
+      fontFamily: text,
       color: colors.textPrimary,
       textAlign: 'center',
     },
     panelBody: {
       fontSize: fz(14),
-      fontFamily: fonts.sans,
+      fontFamily: text,
       color: colors.textSecondary,
       textAlign: 'center',
       lineHeight: fz(20),
@@ -322,7 +326,7 @@ const makeStyles = (colors: Palette) =>
     primaryBtnText: {
       fontSize: fz(15),
       fontWeight: '700',
-      fontFamily: fonts.sans,
+      fontFamily: text,
       color: colors.white,
     },
     verdict: {
@@ -335,19 +339,19 @@ const makeStyles = (colors: Palette) =>
     verdictTitle: {
       fontSize: fz(20),
       fontWeight: '800',
-      fontFamily: fonts.sans,
+      fontFamily: text,
       textAlign: 'center',
     },
     verdictHint: {
       fontSize: fz(13),
-      fontFamily: fonts.sans,
+      fontFamily: text,
       textAlign: 'center',
       lineHeight: fz(19),
     },
     status: {
       fontSize: fz(12),
       fontWeight: '700',
-      fontFamily: fonts.sans,
+      fontFamily: text,
       letterSpacing: 0.5,
       textTransform: 'uppercase',
     },
@@ -370,9 +374,10 @@ const makeStyles = (colors: Palette) =>
       marginBottom: spacing.sp4,
     },
     factRow: { flexDirection: 'row', alignSelf: 'stretch', gap: spacing.sp12 },
-    factLabel: { width: 96, fontSize: fz(13), fontFamily: fonts.sans, color: colors.textSecondary },
-    factValue: { flex: 1, fontSize: fz(13), fontWeight: '600', fontFamily: fonts.sans, color: colors.textPrimary },
-    factMono: { fontFamily: fonts.mono, fontWeight: '400' },
+    factLabel: { width: 96, fontSize: fz(13), fontFamily: text, color: colors.textSecondary },
+    factValue: { flex: 1, fontSize: fz(13), fontWeight: '600', fontFamily: text, color: colors.textPrimary },
+    factMono: { fontFamily: isAr ? fonts.sans : fonts.mono, fontWeight: '400' },
     kindNote: { padding: spacing.sp12, borderRadius: radius.rMd, gap: spacing.sp4 },
-    kindText: { fontSize: fz(12), fontFamily: fonts.sans, color: colors.textSecondary, lineHeight: fz(18) },
+    kindText: { fontSize: fz(12), fontFamily: text, color: colors.textSecondary, lineHeight: fz(18) },
   });
+};
