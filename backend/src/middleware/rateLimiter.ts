@@ -192,3 +192,22 @@ export const passwordChangeLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+/**
+ * 120/min per IP on the public card check (POST /verify/card).
+ *
+ * Codes carry a 128-bit HMAC, so the limit is not what stops guessing; it
+ * stops the endpoint being used as a free directory lookup. It has to leave
+ * room for a campus: the app's scanner calls the API directly, and every phone
+ * on the university Wi-Fi leaves through one NAT address (see clientIpKey), so
+ * several desks checking queues share this bucket. Checks through the student
+ * website are counted per visitor (the relay forwards the client IP).
+ */
+export const cardVerifyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  keyGenerator: clientIpKey,
+  message: TOO_MANY,
+  standardHeaders: true,
+  legacyHeaders: false,
+});

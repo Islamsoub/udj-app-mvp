@@ -1,11 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { CARD_VERIFY_URL, cardCode, issueCardBatch } from '../utils/studentCard';
 import multer from 'multer';
 import { fromBuffer } from 'file-type';
 import { z } from 'zod';
 import { AttendanceStatus } from '@prisma/client';
 import prisma from '../utils/prisma';
-import { env } from '../utils/env';
 import { supabase, JUSTIFICATION_BUCKET } from '../utils/supabase';
 import authMiddleware from '../middleware/auth';
 import {
@@ -994,35 +993,33 @@ router.get('/qr-token', async (req: Request, res: Response, next: NextFunction) 
 
     const student = await prisma.student.findUnique({
       where: { id: studentId },
-      select: { firstName: true, lastName: true, studentIdDisplay: true },
+      select: { status: true },
     });
     if (!student) throw new AppError('Student not found', 404);
 
-    await prisma.qrToken.deleteMany({
-      where: { expiresAt: { lt: new Date() } },
-    });
-
+    // Card codes and their check live in utils/studentCard.ts: one signed code
+    // per minute, each valid only during its own minute.
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 60_000);
+    const minute = Math.floor(now.getTime() / 60_000);
+    const token = cardCode(studentId, minute);
 
-    const token = jwt.sign(
-      {
-        studentId,
-        studentIdDisplay: student.studentIdDisplay,
-        firstName: student.firstName,
-        lastName: student.lastName,
-        issuedAt: now.toISOString(),
-        expiresAt: expiresAt.toISOString(),
-      },
-      env.QR_SECRET,
-      { expiresIn: '60s' }
-    );
+    // The previous design wrote every issued JWT to qr_tokens; nothing reads
+    // them now. They held the student's name and matricule, so this student's
+    // rows go as soon as they open their card. The table itself can be
+    // dropped once every student has (schema change, tracked separately).
+    await prisma.qrToken.deleteMany({ where: { studentId } });
 
-    await prisma.qrToken.create({
-      data: { studentId, jwtToken: token, issuedAt: now, expiresAt },
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).json({
+      // token + expiresAt: the current minute's code, the fields older app
+      // builds read every 55 s.
+      token,
+      expiresAt: new Date((minute + 1) * 60_000).toISOString(),
+      url: `${CARD_VERIFY_URL}#t=${token}`,
+      // ?batch=1: the next day of codes, so the card works offline. Only on
+      // request — older builds poll this route and need none of it.
+      ...(req.query.batch === '1' ? { batch: issueCardBatch(studentId, now) } : {}),
     });
-
-    res.status(200).json({ token, expiresAt: expiresAt.toISOString() });
   } catch (err) {
     next(err);
   }
