@@ -45,6 +45,33 @@
       "unknown": "Une erreur est survenue. Réessayez."
     }
   },
+  "verify": {
+    "title": "Vérification de carte",
+    "heading": "Carte étudiante",
+    "checking": "Vérification…",
+    "valid": "Carte valide",
+    "expired": "Code expiré",
+    "expired_hint": "Ce code n'est plus valable. Demandez à l'étudiant d'ouvrir sa carte dans l'application pour afficher un nouveau code.",
+    "invalid": "Code non reconnu",
+    "invalid_hint": "Ce code n'a pas été émis par Unipocket, ou il a été modifié.",
+    "inactive": "Carte non valable",
+    "inactive_hint": "Cette carte ne peut pas être acceptée. L'étudiant peut se renseigner auprès de la scolarité.",
+    "checked_at": "Vérifié à {{time}}",
+    "matricule": "Matricule",
+    "programme": "Filière",
+    "faculty": "Faculté",
+    "semester": "Semestre {{n}}",
+    "no_code": "Aucun code à vérifier",
+    "no_code_hint": "Scannez le QR code de la carte avec l'appareil photo, ou collez le lien ci-dessous.",
+    "paste_label": "Lien ou code de la carte",
+    "paste_submit": "Vérifier",
+    "again": "Vérifier un autre code",
+    "error": "Vérification impossible",
+    "error_hint": "Le serveur ne répond pas. Réessayez dans un instant.",
+    "retry": "Réessayer",
+    "too_many": "Trop de vérifications. Patientez une minute.",
+    "privacy": "Cette page n'affiche que ce que montre la carte, et seulement pour une carte valide. Elle ne demande aucun compte."
+  },
   "nav": {
     "dashboard": "Accueil",
     "schedule": "Planning",
