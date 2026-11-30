@@ -212,11 +212,20 @@ router.post('/refresh', async (req: Request, res: Response, next: NextFunction) 
       return;
     }
 
-    // Rotate: revoke old, issue new (same pattern as student auth).
-    await prisma.adminRefreshToken.update({
-      where: { id: stored.id },
+    // Rotate: revoke old, issue new (same pattern as student auth). The revoke
+    // is a claim — it only succeeds while the token is still live — so two
+    // concurrent refreshes with one cookie cannot both mint a session.
+    const claimed = await prisma.adminRefreshToken.updateMany({
+      where: { id: stored.id, isRevoked: false },
       data: { isRevoked: true },
     });
+    if (claimed.count !== 1) {
+      // Lost the race to a refresh sent with the same cookie. No clearCookie
+      // here: by the time this answer lands, the browser may hold the winner's
+      // new cookie, and clearing it would sign every tab out.
+      res.status(401).json({ error: 'Invalid refresh token' });
+      return;
+    }
 
     const newPlain = crypto.randomUUID();
     await prisma.adminRefreshToken.create({

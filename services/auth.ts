@@ -1,9 +1,8 @@
-import axios, { isAxiosError } from 'axios';
+import { isAxiosError } from 'axios';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
-import { API_BASE_URL, TIMEOUT } from '@/constants/api';
 import { useAuthStore, REFRESH_KEY, StudentProfile } from '@/stores/authStore';
-import api, { SECURE_OPTS } from './api';
+import api, { SECURE_OPTS, refreshTokens } from './api';
 import { clearAllCache } from './db';
 import { clearCourseNotesOnLogout } from './courseNotesSync';
 import { clearSavedArticlesOnLogout } from './savedArticles';
@@ -116,15 +115,9 @@ export async function restoreSession(): Promise<boolean> {
   if (!refreshToken) return false;
 
   try {
-    // Use axios directly so this call bypasses the instance interceptor
-    const { data } = await axios.post<{ accessToken: string; refreshToken: string }>(
-      `${API_BASE_URL}/auth/refresh`,
-      { refreshToken },
-      { timeout: TIMEOUT }
-    );
-
-    useAuthStore.getState().setTokens(data.accessToken);
-    await SecureStore.setItemAsync(REFRESH_KEY, data.refreshToken, SECURE_OPTS);
+    // The shared single-flight refresh (services/api.ts): a screen's 401 at
+    // the same moment joins this call instead of sending the same token again.
+    await refreshTokens();
 
     const { data: student } = await api.get<StudentProfile>('/student/me');
     useAuthStore.getState().setStudent(student);

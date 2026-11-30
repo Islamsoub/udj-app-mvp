@@ -1,4 +1,4 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosInstance, InternalAxiosRequestConfig, isAxiosError } from 'axios';
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL, TIMEOUT } from '@/constants/api';
 import { useAuthStore, REFRESH_KEY } from '@/stores/authStore';
@@ -219,76 +219,101 @@ instance.interceptors.request.use((config) => {
 
 // ── Response interceptor: auto-refresh on 401 ───────────────────────────────
 
-// Queues concurrent 401s so only one refresh call is made
-let isRefreshing = false;
-let failedQueue: { resolve: (token: string) => void; reject: (err: unknown) => void }[] = [];
+/** Thrown by refreshTokens() when this phone holds no refresh token at all. */
+export class NoRefreshTokenError extends Error {
+  constructor() {
+    super('No refresh token');
+    this.name = 'NoRefreshTokenError';
+  }
+}
 
-function processQueue(err: unknown, token: string | null = null): void {
-  failedQueue.forEach(({ resolve, reject }) => (err ? reject(err) : resolve(token!)));
-  failedQueue = [];
+let refreshInFlight: Promise<string> | null = null;
+
+/**
+ * Swaps the stored refresh token for a new pair and returns the new access
+ * token. One refresh at a time for the whole app: every caller — the 401
+ * interceptor below and restoreSession() at cold start — shares the call in
+ * flight.
+ *
+ * The backend rotates on use and answers 401 to a second use of the same
+ * token (backend/src/routes/auth.ts). restoreSession used to post on its own
+ * while a screen's 401 could start the interceptor's refresh with the same
+ * token: whichever answered second got 401, and its handler deleted the
+ * refresh token and signed the student out.
+ *
+ * Throws NoRefreshTokenError when there is no token, or the axios error of the
+ * refresh call. A 401 for a token that has since been replaced (a password
+ * change stores a new pair while the call was out) is not a failure: the new
+ * pair stands and its access token is returned.
+ */
+export function refreshTokens(): Promise<string> {
+  if (!refreshInFlight) {
+    refreshInFlight = runRefresh().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function runRefresh(): Promise<string> {
+  const sent = await SecureStore.getItemAsync(REFRESH_KEY);
+  if (!sent) throw new NoRefreshTokenError();
+  try {
+    // Plain axios, not this instance, so the call never re-enters the interceptor.
+    const { data } = await axios.post<{ accessToken: string; refreshToken: string }>(
+      `${API_BASE_URL}/auth/refresh`,
+      { refreshToken: sent },
+      { timeout: TIMEOUT }
+    );
+    useAuthStore.getState().setTokens(data.accessToken);
+    await SecureStore.setItemAsync(REFRESH_KEY, data.refreshToken, SECURE_OPTS);
+    return data.accessToken;
+  } catch (err) {
+    if (isAxiosError(err) && err.response?.status === 401) {
+      const stored = await SecureStore.getItemAsync(REFRESH_KEY);
+      const access = useAuthStore.getState().accessToken;
+      if (stored && stored !== sent && access) return access;
+    }
+    throw err;
+  }
 }
 
 instance.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const original = error.config as RetryableConfig;
+    const original = error.config as RetryableConfig | undefined;
 
     // Only handle 401; let everything else propagate
-    if (error.response?.status !== 401) return Promise.reject(error);
+    if (error.response?.status !== 401 || !original) return Promise.reject(error);
 
     // Don't retry if already retried, or if the failing request is itself an auth endpoint
     const url: string = original.url ?? '';
     if (original._retry || url.includes('/auth/login') || url.includes('/auth/refresh')) {
       return Promise.reject(error);
     }
+    original._retry = true;
 
-    // Queue concurrent requests while a refresh is already in flight
-    if (isRefreshing) {
-      return new Promise<string>((resolve, reject) => {
-        failedQueue.push({ resolve, reject });
-      }).then((token) => {
-        original.headers.Authorization = `Bearer ${token}`;
-        return instance(original);
-      });
+    // Sent with an access token that has been replaced since (another
+    // request's refresh finished first): retry with the current one.
+    const current = useAuthStore.getState().accessToken;
+    if (current && original.headers.Authorization !== `Bearer ${current}`) {
+      original.headers.Authorization = `Bearer ${current}`;
+      return instance(original);
     }
 
-    original._retry = true;
-    isRefreshing = true;
-
     try {
-      const storedRefresh = await SecureStore.getItemAsync(REFRESH_KEY);
-      if (!storedRefresh) {
-        processQueue(error);
-        // logout() resets showSessionExpired to false, so raise the flag after
-        // it to surface the app-wide SessionExpired modal.
-        useAuthStore.getState().logout();
-        useAuthStore.getState().setShowSessionExpired(true);
-        return Promise.reject(error);
-      }
-
-      // Call refresh directly via axios (not through this instance) to avoid re-triggering
-      const { data } = await axios.post<{ accessToken: string; refreshToken: string }>(
-        `${API_BASE_URL}/auth/refresh`,
-        { refreshToken: storedRefresh },
-        { timeout: TIMEOUT }
-      );
-
-      useAuthStore.getState().setTokens(data.accessToken);
-      await SecureStore.setItemAsync(REFRESH_KEY, data.refreshToken, SECURE_OPTS);
-
-      processQueue(null, data.accessToken);
-      original.headers.Authorization = `Bearer ${data.accessToken}`;
+      const token = await refreshTokens();
+      original.headers.Authorization = `Bearer ${token}`;
       return instance(original);
     } catch (refreshErr) {
-      processQueue(refreshErr);
-      await SecureStore.deleteItemAsync(REFRESH_KEY);
-      // Terminal 401: the refresh failed. logout() clears the flag, so set it
-      // afterwards to trigger the app-wide SessionExpired modal.
+      if (!(refreshErr instanceof NoRefreshTokenError)) {
+        await SecureStore.deleteItemAsync(REFRESH_KEY);
+      }
+      // Terminal 401. logout() clears showSessionExpired, so raise it after
+      // to surface the app-wide SessionExpired sheet.
       useAuthStore.getState().logout();
       useAuthStore.getState().setShowSessionExpired(true);
-      return Promise.reject(refreshErr);
-    } finally {
-      isRefreshing = false;
+      return Promise.reject(refreshErr instanceof NoRefreshTokenError ? error : refreshErr);
     }
   }
 );
