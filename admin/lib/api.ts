@@ -68,20 +68,38 @@ function sharedRefresh(): Promise<string | null> {
   return refreshPromise;
 }
 
+/**
+ * One refresh at a time across every tab of the portal.
+ *
+ * sharedRefresh covers one tab. Tabs share the refresh cookie, so two tabs
+ * loading together sent it twice; the server rotates on first use and the
+ * second got 401, which signed that tab out — and, with sign-out reaching every
+ * tab (stores/auth-store.ts), all of them. Under a browser-wide lock the second
+ * refresh leaves after the first answer has set the new cookie, and carries it.
+ * Without the Web Locks API it runs unlocked, as before.
+ */
+async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks?.request) return fn();
+  return locks.request('unipocket-admin-refresh', fn);
+}
+
 async function refreshTokens(): Promise<string | null> {
   const { setAccessToken, logout } = useAuthStore.getState();
   try {
     // Plain axios (not `api`) so this call skips the interceptors. No body —
     // the browser attaches the httpOnly refresh cookie, and the rotated token
     // comes back as a Set-Cookie we never read.
-    const { data } = await axios.post<RefreshResponse>(
-      `${BASE_URL}/admin/auth/refresh`,
-      {},
-      {
-        headers: { 'Content-Type': 'application/json' },
-        timeout: 15_000,
-        withCredentials: true,
-      }
+    const { data } = await withRefreshLock(() =>
+      axios.post<RefreshResponse>(
+        `${BASE_URL}/admin/auth/refresh`,
+        {},
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 15_000,
+          withCredentials: true,
+        }
+      )
     );
     if (!useAuthStore.getState().isAuthenticated) {
       // Signed out while this refresh was in flight (a page that had just
