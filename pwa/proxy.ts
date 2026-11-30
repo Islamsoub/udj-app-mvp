@@ -62,8 +62,12 @@ export const config = {
   matcher: [
     // Pages only. /api answers JSON, static files need no policy, and router
     // prefetches are not documents. sw.js and manifest.json are static files.
+    // offline.html is a static page with two inline scripts of its own (no
+    // nonce possible) that the service worker caches with its headers; a CSP
+    // on it would block them offline. On Cloudflare static files never reach
+    // this proxy anyway; the exclusion keeps every other host the same.
     {
-      source: '/((?!api|_next/static|_next/image|icons|fonts|sw.js|manifest.json|favicon.ico).*)',
+      source: '/((?!api|_next/static|_next/image|icons|fonts|brand|sw.js|manifest.json|offline.html|favicon.ico|_headers).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

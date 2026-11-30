@@ -33,8 +33,10 @@ const nextConfig: NextConfig = {
   // No "x-powered-by: Next.js" on every response — it only tells a scanner
   // which framework (and roughly which CVEs) to try.
   poweredByHeader: false,
-  // Sent on every response, API and static files included. The CSP itself is
-  // per request (it carries a nonce), so it lives in proxy.ts.
+  // Sent on every response the Worker (or `next start`) produces, API
+  // included. Static files served by Cloudflare before the Worker get the same
+  // headers from public/_headers — keep the two in step. The CSP itself is per
+  // request (it carries a nonce), so it lives in proxy.ts.
   async headers() {
     return [
       {
