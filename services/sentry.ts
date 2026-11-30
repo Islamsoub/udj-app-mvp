@@ -21,8 +21,8 @@ const SENTRY_DSN =
 
 export { REDACTED };
 
-// The signed-in student's name, kept in step with the auth store by
-// initSentry(). Null when nobody is signed in.
+// The last signed-in student's name, kept in step with the auth store by
+// initSentry(). Null until a student has signed in on this run.
 let nameMatcher: RegExp | null = null;
 
 export function setReportedStudentName(firstName?: string | null, lastName?: string | null): void {
@@ -177,10 +177,13 @@ export const filterBreadcrumb: BeforeBreadcrumb = (breadcrumb) => {
 };
 
 export function initSentry() {
-  // Follow sign-in, profile load and sign-out: the name to remove is always the
-  // current student's, and nobody's once signed out.
-  const follow = (student: ReturnType<typeof useAuthStore.getState>['student']) =>
-    setReportedStudentName(student?.firstName, student?.lastName);
+  // Follow sign-in and profile load: the name to remove is the last student
+  // seen on this device. It is replaced when another student's profile
+  // arrives, never cleared — the crash that follows a session expiry or a
+  // sign-out can still carry the name in breadcrumbs and cached screens.
+  const follow = (student: ReturnType<typeof useAuthStore.getState>['student']) => {
+    if (student) setReportedStudentName(student.firstName, student.lastName);
+  };
   follow(useAuthStore.getState().student);
   useAuthStore.subscribe((state, prev) => {
     if (state.student !== prev.student) follow(state.student);

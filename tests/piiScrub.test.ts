@@ -56,3 +56,29 @@ test('grade keys', () => {
     assert.equal(isGradeKey(k), false, k);
   }
 });
+
+test('the fallback (no lookbehind, no \\p{L}) keeps the character before the name', () => {
+  const Orig = RegExp;
+  // Simulate an engine that rejects the preferred form.
+  (globalThis as { RegExp: RegExpConstructor }).RegExp = new Proxy(Orig, {
+    construct(target, args: [string, string?]) {
+      if (String(args[0]).includes('\\p{L}')) throw new SyntaxError('unsupported');
+      return new target(...args);
+    },
+  }) as RegExpConstructor;
+  try {
+    const f = buildNameMatcher('Saïd', 'Warsama');
+    assert.ok(f && !f.source.includes('\\p{L}'));
+    assert.equal(redactNames('by Saïd Warsama, then Saïd.', f), `by ${REDACTED}, then ${REDACTED}.`);
+    assert.equal(redactNames('Saïd first', f), `${REDACTED} first`);
+    assert.equal(redactNames('Warsamaz stays', f), 'Warsamaz stays');
+    const a = buildNameMatcher('أحمد', 'عمر');
+    assert.equal(redactNames('خطأ أحمد عمر', a), `خطأ ${REDACTED}`);
+  } finally {
+    (globalThis as { RegExp: RegExpConstructor }).RegExp = Orig;
+  }
+});
+
+test('the semester mention is a grade key', () => {
+  assert.ok(isGradeKey('mention'));
+});
