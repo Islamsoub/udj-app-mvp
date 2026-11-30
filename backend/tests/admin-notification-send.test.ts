@@ -35,6 +35,7 @@ const ROLES: Record<string, string> = { 'admin-super': 'SUPER_ADMIN', 'admin-fac
 let created: any[] = [];
 let tokenLookups: any[] = [];
 let audits: any[] = [];
+let studentQueries: any[] = [];
 
 const fakeDb = {
   admin: {
@@ -42,7 +43,10 @@ const fakeDb = {
       ROLES[where.id] ? { isActive: true, role: ROLES[where.id], facultyId: null } : null,
   },
   student: {
-    findMany: async () => STUDENTS.map((id) => ({ id })),
+    findMany: async (args: any) => {
+      studentQueries.push(args);
+      return STUDENTS.map((id) => ({ id }));
+    },
   },
   notification: {
     createMany: async ({ data }: any) => {
@@ -97,6 +101,7 @@ beforeEach(() => {
   created = [];
   tokenLookups = [];
   audits = [];
+  studentQueries = [];
 });
 
 const tokenFor = (adminId: string) =>
@@ -149,4 +154,28 @@ test('a faculty admin cannot send', async () => {
   const res = await send('admin-faculty', { target: 'all', title: 't', body: 'b' });
   assert.equal(res.status, 403);
   assert.equal(created.length, 0);
+});
+
+test('broadcasts reach active accounts only, and the push skips inactive ones', async () => {
+  for (const body of [
+    { target: 'all', title: 'T', body: 'B' },
+    { target: 'faculty', facultyId: '33333333-3333-4333-8333-333333333333', title: 'T', body: 'B' },
+    { target: 'programme', programmeId: '44444444-4444-4444-8444-444444444444', title: 'T', body: 'B' },
+  ]) {
+    studentQueries = [];
+    tokenLookups = [];
+    const res = await send('admin-super', body);
+    assert.equal(res.status, 201, body.target);
+    assert.equal(studentQueries[0]?.where?.status, 'ACTIVE', `${body.target} recipients filtered by status`);
+    await tick();
+    assert.equal(tokenLookups[0]?.where?.student?.status, 'ACTIVE', `${body.target} push filtered by status`);
+  }
+});
+
+test('an explicit list is kept, but the push still skips inactive accounts', async () => {
+  const res = await send('admin-super', { target: 'students', studentIds: [STUDENTS[0]], title: 'T', body: 'B' });
+  assert.equal(res.status, 201);
+  assert.deepEqual(created.map((c) => c.studentId), [STUDENTS[0]]);
+  await tick();
+  assert.equal(tokenLookups[0]?.where?.student?.status, 'ACTIVE');
 });

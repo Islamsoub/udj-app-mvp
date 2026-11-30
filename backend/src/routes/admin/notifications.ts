@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { NotificationType, AdminRole } from '@prisma/client';
+import { NotificationType, AdminRole, StudentStatus } from '@prisma/client';
 import prisma from '../../utils/prisma';
 import { AppError } from '../../utils/AppError';
 import adminAuth from '../../middleware/adminAuth';
@@ -32,19 +32,26 @@ const sendSchema = z.object({
   bodyAr: z.string().max(180).optional(),
 });
 
-// Resolves the concrete list of student ids for a target.
+// Resolves the concrete list of student ids for a target. Broadcasts (all,
+// faculty, programme) reach active accounts only: a suspended or graduated
+// student cannot open the app (403 on every request). An explicit list is the
+// admin's own choice and is kept; the push still skips inactive accounts
+// (utils/push.ts).
 async function resolveRecipients(
   d: z.infer<typeof sendSchema>
 ): Promise<string[]> {
   switch (d.target) {
     case 'all': {
-      const students = await prisma.student.findMany({ select: { id: true } });
+      const students = await prisma.student.findMany({
+        where: { status: StudentStatus.ACTIVE },
+        select: { id: true },
+      });
       return students.map((s) => s.id);
     }
     case 'faculty': {
       if (!d.facultyId) throw new AppError('facultyId requis pour la cible « faculty »', 400);
       const students = await prisma.student.findMany({
-        where: { programme: { facultyId: d.facultyId } },
+        where: { status: StudentStatus.ACTIVE, programme: { facultyId: d.facultyId } },
         select: { id: true },
       });
       return students.map((s) => s.id);
@@ -52,7 +59,7 @@ async function resolveRecipients(
     case 'programme': {
       if (!d.programmeId) throw new AppError('programmeId requis pour la cible « programme »', 400);
       const students = await prisma.student.findMany({
-        where: { programmeId: d.programmeId },
+        where: { status: StudentStatus.ACTIVE, programmeId: d.programmeId },
         select: { id: true },
       });
       return students.map((s) => s.id);
