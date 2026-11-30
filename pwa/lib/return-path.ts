@@ -30,7 +30,10 @@ function isAllowed(path: string): boolean {
 /** Called by the shell right before it sends a signed-out student to /login. */
 export function rememberReturnPath(path: string): void {
   try {
+    // Accueil, or a page that is not the app's own: forget any older value, so
+    // a page remembered by an earlier redirect in this tab cannot win later.
     if (isAllowed(path) && path !== HOME) window.sessionStorage.setItem(KEY, path);
+    else window.sessionStorage.removeItem(KEY);
   } catch {
     // Private mode or blocked storage: the student lands on Accueil, as before.
   }
