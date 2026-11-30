@@ -218,14 +218,21 @@ Defined in services/db.ts. The DB is encrypted with SQLCipher AES-256 (see Secur
 - notifications: id PK, type, title_fr, body_fr, is_read DEFAULT 0, created_at, cached_at
 - course_notes: id PK, subject_code, day_of_week, note, created_at — user-authored, never cleared by cache sync (only non-recoverable local data)
 
+Not cache, also in the encrypted database (new tables, no base CREATE TABLE edited):
+- card_codes: student_id PK, prefix, first_minute, macs, clock_offset_ms, fetched_at — the next 24 h of signed student-card codes (services/studentCard.ts). Refilled online when under 12 h is left. Deleted on logout, not by "clear cache".
+- session_student: one row, the signed-in profile as JSON (services/sessionStudent.ts), created on first use. Lets a cold start without a connection enter the app as that student. Deleted on logout and when the server refuses the session.
+
 ## API
 - Base URL from .env EXPO_PUBLIC_API_URL — never hardcode
 - All requests use HTTPS. HTTP rejected.
 - JWT access token: 15min TTL. Refresh token: 30 days. Both in expo-secure-store.
 - 401 response: trigger SessionExpiredSheet via Zustand flag — never navigate away from current screen.
+- Sign out only when the server refuses the session (no refresh token, 401 or 403 on refresh — `sessionRefused` in services/api.ts). No answer, a timeout or a 5xx keeps the session and the cached data.
+- One refresh in flight for the whole app (`refreshTokens` in services/api.ts). Never post /auth/refresh anywhere else: the backend rotates on use, and a second use of the same token is refused.
+- Cold start without a connection: restoreSession returns 'offline' and the app opens on cached data; the session is finished when the network returns.
 - Rate limit on /auth/login: 10 req/min per IP.
 
-## Screens (17 route screens in app/ + error boundary)
+## Screens (18 route screens in app/ + error boundary)
 Original MVP scope was 13; the app has since grown. Actual route files in app/ (excluding _layout.tsx and the index redirect):
 
 Auth group (app/(auth)/):
@@ -250,6 +257,7 @@ Root stack (app/):
 15. Faculty Detail         — faculty info page
 16. Storage Detail         — cache breakdown + per-table clearing
 17. Account Info           — account details
+18. Verify Card            — camera scanner for student cards (public check, POST /verify/card), from Settings
     _layout.tsx            — exports ErrorBoundary, the global Expo Router error boundary
 
 Bottom-sheet modals (not routes — rendered in-screen): Course Detail Sheet, Grade Calculator Sheet, GPA History Sheet, Justify Sheet.
@@ -336,7 +344,10 @@ Initialized in services/sentry.ts via `initSentry()`.
 - `beforeSend` hook — replaces student IDs (UDJ-YYYY-NNNN), bearer tokens and
   JWTs with `[redacted]` in the event message, exception values, breadcrumb
   messages/data and request URL; returns the event unchanged if scrubbing throws.
-  Names and grades are not scrubbed.
+  Names and grades (utils/piiScrub.ts): the last signed-in student's own name is
+  removed exactly, and values under grade keys (cc_score, finalScore, gpa,
+  average, mention…) are replaced whole. Request bodies of /student/course-notes
+  and /student/password are dropped.
 - `beforeBreadcrumb` hook — drops `console` breadcrumbs.
 - Global error boundary: the `ErrorBoundary` named export in app/_layout.tsx is
   the Expo Router error screen; runtime crashes are captured by Sentry and
@@ -358,6 +369,19 @@ on-device via expo-crypto and applied as a raw key (no KDF) on every open.
 Key loss = cache cleared, re-syncs from API. Course notes are the only
 non-recoverable data. allowBackup remains false. Requires an EAS dev/native
 build — SQLCipher will not run in Expo Go.
+
+### Student card QR — signed minute codes, offline for 24 h
+The card shows one code per minute: `c2.<studentId>.<minute>.<mac>`, an
+HMAC-SHA256 with QR_SECRET (backend/src/utils/studentCard.ts). A code is valid
+for its own minute plus 20 s either side, so the P0 rule (signed, 60 s, key
+never leaves the server) holds. The app stores the next 24 h of codes from
+`GET /student/qr-token?batch=1` (table card_codes) and picks the current one
+itself, so the card works offline; with none left it asks for a connection.
+There is no unsigned fallback. The QR holds the link
+https://app.unipocket.io/verify#t=<code>: any phone camera opens the PWA's
+public check page; staff use the admin scanner (/scan), which also shows
+inactive students. The public check shows an inactive student only as
+"Carte non valable".
 
 ### Privacy policy — DEPLOYED
 Privacy policy is hosted on the landing site (landing/privacy.html, FR + AR)
@@ -409,6 +433,8 @@ difference from the app and the PWA.
   injection and single-flight silent refresh on 401. Never import axios
   directly.
 - Mutations invalidate their query key and raise a toast via useToast.
+  Exception: useCardVerify (POST /admin/card/verify) is a read sent as POST;
+  nothing to invalidate, and the answer is shown on the scan page.
 
 ## Structure
 - components/ui/ — primitives, cva + cn()
@@ -461,7 +487,9 @@ deliberate — adding a runtime dependency here needs a reason, not a habit.
 
 ## Data
 - Components call lib/api-client.ts and nothing else. Never fetch the backend
-  directly.
+  directly. Exceptions, both with no session: lib/auth-client.ts (sign-in) and
+  lib/card-client.ts (the public card check at /verify, through its own route
+  app/api/verify; nothing retried, refreshed or cached).
 - Same-origin paths only. The catch-all at app/api/backend/[...path] and the
   three app/api/auth routes are this app's own server; the browser never learns
   the backend's address.
@@ -506,8 +534,9 @@ NODE_ENV defaults to 'production' — a missing value fails closed.
   facultyScopeWhere at the query level, not by filtering the response.
 
 ## Routes
-/auth, /student, /news, /admin, plus /health and /public static files.
-Admin endpoints all live under /admin.
+/auth, /student, /news, /admin, /verify (the public card check, no sign-in,
+120/min per IP), plus /health and /public static files. Routers are mounted in
+src/app.ts. Admin endpoints all live under /admin.
 
 ## CORS
 origin comes from the ADMIN_CORS_ORIGIN allowlist, with credentials: true for
