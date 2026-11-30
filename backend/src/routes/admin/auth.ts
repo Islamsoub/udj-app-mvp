@@ -214,7 +214,9 @@ router.post('/refresh', async (req: Request, res: Response, next: NextFunction) 
       data: { isRevoked: true },
     });
     if (claimed.count !== 1) {
-      res.clearCookie(REFRESH_COOKIE, { path: REFRESH_COOKIE_PATH });
+      // Lost the race to a refresh sent with the same cookie. No clearCookie
+      // here: by the time this answer lands, the browser may hold the winner's
+      // new cookie, and clearing it would sign every tab out.
       res.status(401).json({ error: 'Invalid refresh token' });
       return;
     }

@@ -84,6 +84,25 @@ function flushWaiters(err: unknown, token: string | null): void {
 }
 
 /**
+ * One refresh at a time across every tab of this site.
+ *
+ * The single-flight above covers one tab. Tabs share the refresh cookie, so two
+ * tabs loading together (a restored browser session) used to send the same
+ * cookie twice: the backend rotates on first use, the second answer was 401,
+ * and this route's 401 branch deleted the cookie — possibly the new one the
+ * first tab had just received — so both tabs ended up signed out. Under a
+ * browser-wide lock the second request leaves only after the first answer has
+ * set the new cookie, and it carries that one.
+ *
+ * Without the Web Locks API (very old browsers) it runs unlocked, as before.
+ */
+async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks?.request) return fn();
+  return locks.request('unipocket-refresh', fn);
+}
+
+/**
  * Exchanges the httpOnly refresh cookie for a new access token.
  *
  * Bare `fetch`, never `apiFetch` — routing it through the wrapper would let its
@@ -91,11 +110,13 @@ function flushWaiters(err: unknown, token: string | null): void {
  * the credential, and the client cannot read it to send it explicitly.
  */
 export async function refreshAccessToken(): Promise<string> {
-  const res = await fetch(REFRESH_PATH, {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-  });
+  const res = await withRefreshLock(() =>
+    fetch(REFRESH_PATH, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+  );
 
   const body = await parseBody(res);
   if (!res.ok) throw new ApiError(res.status, body);
