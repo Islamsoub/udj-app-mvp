@@ -44,9 +44,16 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   let token = accessToken;
   if (!token && isAuthenticated && !isAuthUrl(config.url)) {
     token = await sharedRefresh();
-    // The refresh failed and has already signed the admin out; don't let the
-    // 401 that follows start a second one.
-    if (!token) (config as InternalAxiosRequestConfig & { _retried?: boolean })._retried = true;
+    if (!token) {
+      // Still signed in: the server could not be reached (asleep, offline).
+      // Fail this request as a network error rather than send it bare for a
+      // pointless 401; the next request tries the refresh again.
+      if (useAuthStore.getState().isAuthenticated) {
+        throw new AxiosError('Session could not be restored', AxiosError.ERR_NETWORK, config);
+      }
+      // Signed out (the session is over): don't let the 401 start a second refresh.
+      (config as InternalAxiosRequestConfig & { _retried?: boolean })._retried = true;
+    }
   }
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -84,8 +91,19 @@ async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   return locks.request('unipocket-admin-refresh', fn);
 }
 
+/**
+ * Long enough for a sleeping Render instance to wake (30-50 s on the free
+ * tier). Since the token is fetched before a page's first requests, the
+ * refresh is now the call that meets a cold server; at 15 s it timed out and
+ * signed the admin out.
+ */
+const REFRESH_TIMEOUT_MS = 60_000;
+
 async function refreshTokens(): Promise<string | null> {
   const { setAccessToken, logout } = useAuthStore.getState();
+  // Whose session this refresh is for. If, by the time it answers, nobody or
+  // somebody else is signed in, the answer is not used (see below).
+  const startedFor = useAuthStore.getState().admin?.id ?? null;
   try {
     // Plain axios (not `api`) so this call skips the interceptors. No body —
     // the browser attaches the httpOnly refresh cookie, and the rotated token
@@ -96,16 +114,17 @@ async function refreshTokens(): Promise<string | null> {
         {},
         {
           headers: { 'Content-Type': 'application/json' },
-          timeout: 15_000,
+          timeout: REFRESH_TIMEOUT_MS,
           withCredentials: true,
         }
       )
     );
-    if (!useAuthStore.getState().isAuthenticated) {
-      // Signed out while this refresh was in flight (a page that had just
-      // loaded). The server has meanwhile rotated the refresh token and set a
-      // new cookie — the sign-out revoked the old one only. Revoke this one
-      // too, and don't bring the token back into a signed-out store.
+    const now = useAuthStore.getState();
+    if (!now.isAuthenticated || (now.admin?.id ?? null) !== startedFor) {
+      // Signed out — or signed out and someone else signed in — while this
+      // refresh was in flight. The server has rotated the old session's
+      // token and set its new cookie, which the sign-out never saw. Revoke
+      // it, and never put that session's token into the store.
       void axios
         .post(`${BASE_URL}/admin/auth/logout`, {}, { withCredentials: true, timeout: 15_000 })
         .catch(() => undefined);
@@ -113,10 +132,18 @@ async function refreshTokens(): Promise<string | null> {
     }
     setAccessToken(data.accessToken);
     return data.accessToken;
-  } catch {
-    logout();
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login';
+  } catch (err) {
+    // Only the server saying the session is over ends it. A timeout, a
+    // network error, a 5xx or a 429 says nothing about the session: the
+    // request that needed a token fails on its own and shows an error, and
+    // the next one tries again. Signing out here made a cold server start
+    // sign the admin out of every tab.
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    if (status === 401 || status === 403) {
+      logout();
+      if (typeof window !== 'undefined') {
+        window.location.href = '/login';
+      }
     }
     return null;
   }
