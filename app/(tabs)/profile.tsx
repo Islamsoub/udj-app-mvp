@@ -30,7 +30,10 @@ import { SecuritySection } from '@/components/profile/SecuritySection';
 import { Ionicons } from '@expo/vector-icons';
 import { DevSwitcher } from '@/components/ui/DevSwitcher';
 import { useAuthStore } from '@/stores/authStore';
-import { getStudentMe, getQrToken } from '@/services/api';
+import { getStudentMe } from '@/services/api';
+import { loadCardBatch, refillCardBatch } from '@/services/studentCard';
+import { needsRefill, type CardBatch } from '@/utils/cardCode';
+import { useNetworkStore } from '@/stores/networkStore';
 import type { StudentProfileCache } from '@/services/api';
 import { useOfflineQuery } from '@/hooks/useOfflineQuery';
 import { getStudentProfile, upsertProfile } from '@/services/db';
@@ -87,7 +90,7 @@ function QuickTile({
 
 interface ProfileBodyProps {
   student: StudentProfileCache | null;
-  qrToken: string | null;
+  cardBatch: CardBatch | null;
   onPresencePress: () => void;
   onFacultyPress: () => void;
   onProgrammePress: () => void;
@@ -98,7 +101,7 @@ interface ProfileBodyProps {
 
 function ProfileBody({
   student,
-  qrToken,
+  cardBatch,
   onPresencePress,
   onFacultyPress,
   onProgrammePress,
@@ -142,7 +145,7 @@ function ProfileBody({
 
   return (
     <View style={styles.body}>
-      <StudentCard name={name} id={id} programme={filiere} qrToken={qrToken} />
+      <StudentCard name={name} id={id} programme={filiere} cardBatch={cardBatch} />
 
       {/* Quick-action tiles */}
       <View style={styles.tilesRow}>
@@ -340,8 +343,13 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const insets = useSafeAreaInsets();
 
-  const [qrToken, setQrToken] = useState<string | null>(null);
-  const qrIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The card's stored minute codes (utils/cardCode.ts). Read from the device
+  // first, so the card shows at once and offline; refilled from the server
+  // when online and less than half a day is left. No per-minute network call:
+  // StudentCard picks the current minute's code from the batch itself.
+  const studentId = useAuthStore((s) => s.student?.id ?? null);
+  const isOnline = useNetworkStore((s) => s.isOnline);
+  const [cardBatch, setCardBatch] = useState<CardBatch | null>(null);
 
   const handleLogout = () => {
     Alert.alert(
@@ -387,20 +395,32 @@ export default function ProfileScreen() {
   // ─── QR token refresh (independent of profile hook) ────────────────────────
 
   useEffect(() => {
+    if (!studentId) {
+      setCardBatch(null);
+      return;
+    }
     let cancelled = false;
-    const fetchQr = () => {
-      getQrToken()
-        .then((res) => { if (!cancelled) setQrToken(res.token); })
-        .catch(() => {});
+    const sync = async () => {
+      const stored = await loadCardBatch(studentId);
+      if (cancelled) return;
+      setCardBatch(stored);
+      if (!isOnline || !needsRefill(stored, Date.now())) return;
+      try {
+        const fresh = await refillCardBatch(studentId);
+        if (!cancelled && fresh) setCardBatch(fresh);
+      } catch {
+        // Offline after all, or the server is down: the stored codes (if any)
+        // stay on the card; with none, it asks for a connection.
+      }
     };
-    // Only try to refresh QR when online
-    fetchQr();
-    qrIntervalRef.current = setInterval(fetchQr, 55000);
+    void sync();
+    // A screen left open for hours still refills before the codes run out.
+    const hourly = setInterval(() => void sync(), 60 * 60_000);
     return () => {
       cancelled = true;
-      if (qrIntervalRef.current) clearInterval(qrIntervalRef.current);
+      clearInterval(hourly);
     };
-  }, []);
+  }, [studentId, isOnline]);
 
   // ─── Derive screen state ────────────────────────────────────────────────────
 
@@ -459,7 +479,7 @@ export default function ProfileScreen() {
         {showBody && (
           <ProfileBody
             student={hook.data}
-            qrToken={qrToken}
+            cardBatch={cardBatch}
             onPresencePress={() => router.push('/attendance')}
             // Detail screens self-load from the store and treat `id` as an
             // optional guard, so navigate without it. The cache (hook.data)

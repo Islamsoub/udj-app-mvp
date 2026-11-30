@@ -426,6 +426,12 @@ export async function runMigrations(): Promise<void> {
   // the saves made on the phone before (services/savedArticlesStore.ts).
   await db.execAsync(SAVED_ARTICLES_TABLE);
 
+  // card_codes: a NEW table (no existing CREATE TABLE is edited) holding the
+  // student card's next day of signed minute codes, so the card works offline
+  // (services/studentCard.ts). One row per student; never part of "clear cache"
+  // (it is re-fetched, not cache) but deleted on logout.
+  await db.execAsync(CARD_CODES_TABLE);
+
   // Versioned steps that must run exactly once, tracked in schema_version.
   // v1: copy the legacy saves (news_cache.bookmarked = 1) into saved_articles
   // as pending. Once only: from here on bookmarked is derived from
@@ -1284,4 +1290,46 @@ function rowToNotification(row: Record<string, SQLite.SQLiteBindValue>): CachedN
     createdAt: row.created_at as string,
     cachedAt: row.cached_at as string,
   };
+}
+
+// --- Student card codes (services/studentCard.ts) ---
+
+const CARD_CODES_TABLE = `CREATE TABLE IF NOT EXISTS card_codes (
+  student_id TEXT PRIMARY KEY,
+  prefix TEXT NOT NULL,
+  first_minute INTEGER NOT NULL,
+  macs TEXT NOT NULL,
+  clock_offset_ms INTEGER NOT NULL,
+  fetched_at TEXT NOT NULL
+);`;
+
+export interface CardCodesRow {
+  prefix: string;
+  firstMinute: number;
+  macs: string[];
+  clockOffsetMs: number;
+}
+
+export async function saveCardCodes(studentId: string, row: CardCodesRow): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO card_codes (student_id, prefix, first_minute, macs, clock_offset_ms, fetched_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [studentId, row.prefix, row.firstMinute, row.macs.join(','), Math.round(row.clockOffsetMs), new Date().toISOString()],
+  );
+}
+
+export async function getCardCodes(studentId: string): Promise<CardCodesRow | null> {
+  const db = await getDb();
+  const r = await db.getFirstAsync<{ prefix: string; first_minute: number; macs: string; clock_offset_ms: number }>(
+    'SELECT prefix, first_minute, macs, clock_offset_ms FROM card_codes WHERE student_id = ?',
+    [studentId],
+  );
+  if (!r) return null;
+  return { prefix: r.prefix, firstMinute: r.first_minute, macs: r.macs.split(','), clockOffsetMs: r.clock_offset_ms };
+}
+
+export async function deleteAllCardCodes(): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM card_codes');
 }

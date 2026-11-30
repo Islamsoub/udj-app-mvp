@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { fonts, fz, lightColors, radius, sizing, spacing, elevation, withAlpha, type Palette } from '@/constants/theme';
 import { useColors } from '@/hooks/useColors';
 import { PressBox } from '@/components/PressBox';
+import { codeAt, secondsLeft as secondsLeftOf, type CardBatch } from '@/utils/cardCode';
 
 // White text/strokes sit on the jade gradient — must stay white in both themes.
 const BRAND_FG = lightColors.surface;
@@ -21,7 +22,8 @@ const GRADIENT_END = { x: 0.83, y: 1 };
 
 const COLLAPSED_HEIGHT = 202;
 const EXPANDED_HEIGHT = 340;
-const CYCLE_SECONDS = 55;
+// Each code is valid for one minute of clock time (utils/cardCode.ts).
+const CYCLE_SECONDS = 60;
 
 const QR_MINI_SIZE = 54;
 const QR_FULL_SIZE = 160;
@@ -36,7 +38,8 @@ interface StudentCardProps {
   name: string;
   id: string;
   programme: string;
-  qrToken: string | null;
+  /** The stored day of signed minute codes (utils/cardCode.ts); null when none. */
+  cardBatch: CardBatch | null;
 }
 
 function getInitials(name: string): string {
@@ -46,7 +49,7 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export function StudentCard({ name, id, programme, qrToken }: StudentCardProps) {
+export function StudentCard({ name, id, programme, cardBatch }: StudentCardProps) {
   const { t } = useTranslation();
   const { colors } = useColors();
 
@@ -61,18 +64,16 @@ export function StudentCard({ name, id, programme, qrToken }: StudentCardProps) 
 
   const [expanded, setExpanded] = useState(false);
   const heightAnim = useRef(new Animated.Value(COLLAPSED_HEIGHT)).current;
-  const [secondsLeft, setSecondsLeft] = useState(CYCLE_SECONDS);
-
+  // Ticks every second: the shown code is the current minute's one from the
+  // stored batch, so it changes on the minute with no network call, offline
+  // included. The ring and the pill count down to that minute's end.
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setSecondsLeft(CYCLE_SECONDS);
-  }, [qrToken]);
-
-  useEffect(() => {
-    const intv = setInterval(() => {
-      setSecondsLeft((s) => (s <= 1 ? CYCLE_SECONDS : s - 1));
-    }, 1000);
+    const intv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(intv);
   }, []);
+  const code = codeAt(cardBatch, now);
+  const secondsLeft = code ? Math.min(CYCLE_SECONDS, secondsLeftOf(code, now)) : 0;
 
   useEffect(() => {
     if (expanded) {
@@ -96,7 +97,9 @@ export function StudentCard({ name, id, programme, qrToken }: StudentCardProps) 
     }).start();
   };
 
-  const qrValue = qrToken ?? id;
+  // No fallback to the bare matricule: anyone can turn that into a QR code,
+  // and no scanner can check it. Until a first code is fetched, say so.
+  const qrValue = code?.value ?? null;
   const dashOffset = RING_CIRC * (1 - secondsLeft / CYCLE_SECONDS);
   const countdownLabel = `00:${String(secondsLeft).padStart(2, '0')}`;
   const initials = getInitials(name);
@@ -121,9 +124,16 @@ export function StudentCard({ name, id, programme, qrToken }: StudentCardProps) 
             // ── Expanded: large QR centered ──────────────────────────────────
             <View style={styles.expanded}>
               <View style={styles.qrBoxFull}>
-                <QRCode value={qrValue} size={QR_FULL_SIZE} backgroundColor="#FFFFFF" />
+                {qrValue ? (
+                  <QRCode value={qrValue} size={QR_FULL_SIZE} backgroundColor="#FFFFFF" />
+                ) : (
+                  <View style={styles.qrMissingFull}>
+                    <Text style={styles.qrMissingText}>{t('profile.card.no_code')}</Text>
+                  </View>
+                )}
               </View>
 
+              {qrValue ? (
               <View style={styles.countdownRow}>
                 <Svg width={RING_SIZE} height={RING_SIZE}>
                   <Circle
@@ -149,6 +159,7 @@ export function StudentCard({ name, id, programme, qrToken }: StudentCardProps) 
                 </Svg>
                 <Text style={styles.countdownMono}>{countdownLabel}</Text>
               </View>
+              ) : null}
 
               <Text style={styles.collapseHint} numberOfLines={1}>
                 {t('profile.card.collapse_hint')}
@@ -172,14 +183,24 @@ export function StudentCard({ name, id, programme, qrToken }: StudentCardProps) 
               {/* Access panel: inset QR + valid pill + tap hint */}
               <View style={styles.accessPanel}>
                 <View style={styles.qrBoxMini}>
-                  <QRCode value={qrValue} size={QR_MINI_SIZE} backgroundColor="#FFFFFF" />
+                  {qrValue ? (
+                    <QRCode value={qrValue} size={QR_MINI_SIZE} backgroundColor="#FFFFFF" />
+                  ) : (
+                    <Ionicons name="qr-code-outline" size={QR_MINI_SIZE - spacing.sp16} color={colors.textTertiary} />
+                  )}
                 </View>
                 <View style={styles.accessInfo}>
                   <View style={styles.validPill}>
                     <View style={styles.validDot} />
-                    <Text style={styles.validPillText} numberOfLines={1}>
-                      {t('profile.card.valid_expires', { seconds: secondsLeft })}
-                    </Text>
+                    {qrValue ? (
+                      <Text style={styles.validPillText} numberOfLines={1}>
+                        {t('profile.card.valid_expires', { seconds: secondsLeft })}
+                      </Text>
+                    ) : (
+                      <Text style={[styles.validPillText, styles.textLang]} numberOfLines={1}>
+                        {t('profile.card.no_code_short')}
+                      </Text>
+                    )}
                   </View>
                   <Text style={styles.tapHint} numberOfLines={1}>
                     {t('profile.card.tap_expand')}
@@ -328,6 +349,25 @@ const makeStyles = (colors: Palette, cardTextDim: string) => StyleSheet.create({
     padding: QR_FULL_BOX_PADDING,
     borderRadius: radius.rBtn,
     backgroundColor: colors.white, // always white — QR code requires white background for readability
+  },
+  // Same footprint as the QR it stands in for, so the card does not jump
+  // when the first code arrives.
+  qrMissingFull: {
+    width: QR_FULL_SIZE,
+    height: QR_FULL_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.sp12,
+  },
+  // Words only (no numbers): Noto Naskh Arabic in Arabic mode.
+  textLang: {
+    fontFamily: I18nManager.isRTL ? fonts.arabic : fonts.sans,
+  },
+  qrMissingText: {
+    fontSize: fz(13),
+    fontFamily: I18nManager.isRTL ? fonts.arabic : fonts.sans,
+    color: colors.textSecondary,
+    textAlign: 'center',
   },
   countdownRow: {
     flexDirection: 'row',
