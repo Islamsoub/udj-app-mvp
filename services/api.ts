@@ -278,6 +278,18 @@ async function runRefresh(): Promise<string> {
   }
 }
 
+/**
+ * True when the server refused the session: no refresh token on this phone,
+ * the refresh token rejected (401), or the account no longer active (403).
+ * Anything else — no response at all, a timeout, a 5xx, a 429 — says nothing
+ * about the session and must not sign the student out.
+ */
+export function sessionRefused(err: unknown): boolean {
+  if (err instanceof NoRefreshTokenError) return true;
+  const status = isAxiosError(err) ? err.response?.status : undefined;
+  return status === 401 || status === 403;
+}
+
 instance.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -306,6 +318,13 @@ instance.interceptors.response.use(
       original.headers.Authorization = `Bearer ${token}`;
       return instance(original);
     } catch (refreshErr) {
+      // No answer (offline, timeout) or a server error (Render waking up):
+      // the session may be fine. Keep the refresh token and the student; the
+      // screen shows its cached data and the next request tries again. It used
+      // to sign out here on any failure, so one refresh during a network drop
+      // ended the session.
+      if (!sessionRefused(refreshErr)) return Promise.reject(refreshErr);
+
       if (!(refreshErr instanceof NoRefreshTokenError)) {
         await SecureStore.deleteItemAsync(REFRESH_KEY);
       }

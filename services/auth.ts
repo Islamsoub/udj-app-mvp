@@ -1,8 +1,10 @@
 import { isAxiosError } from 'axios';
 import * as SecureStore from 'expo-secure-store';
+import { useNetworkStore } from '@/stores/networkStore';
+import { clearSessionStudent, loadSessionStudent } from './sessionStudent';
 import * as Notifications from 'expo-notifications';
 import { useAuthStore, REFRESH_KEY, StudentProfile } from '@/stores/authStore';
-import api, { SECURE_OPTS, refreshTokens } from './api';
+import api, { SECURE_OPTS, refreshTokens, sessionRefused } from './api';
 import { clearAllCache } from './db';
 import { clearCourseNotesOnLogout } from './courseNotesSync';
 import { clearSavedArticlesOnLogout } from './savedArticles';
@@ -95,6 +97,11 @@ export async function logout(): Promise<void> {
     // A local database error must not block logout.
   }
 
+  // The device's copy of the profile (offline cold starts) and any pending
+  // offline resume go with the session.
+  stopResumeWatch?.();
+  await clearSessionStudent();
+
   // Drop the remembered identity so the next login screen is anonymous.
   await SecureStore.deleteItemAsync(LAST_STUDENT_NAME_KEY);
   await SecureStore.deleteItemAsync(LAST_STUDENT_ID_KEY);
@@ -110,26 +117,102 @@ function warnRevokeFailed(err: unknown): void {
   console.warn(`[auth] logout revoke failed${status ? ` (${status})` : ''}`);
 }
 
-export async function restoreSession(): Promise<boolean> {
-  const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
-  if (!refreshToken) return false;
+/**
+ * How a cold start ended:
+ *   resumed    — the server answered: fresh tokens and profile.
+ *   offline    — no usable answer (no network, timeout, server error), but a
+ *                refresh token is held: signed in on the device's copy of the
+ *                profile and cached data; finished later (resumeWhenOnline).
+ *   signed_out — no refresh token, or the server refused it (401/403).
+ */
+export type RestoreResult = 'resumed' | 'offline' | 'signed_out';
 
+/** One attempt: refresh if there is no access token yet, then the profile. */
+async function resumeSession(): Promise<RestoreResult> {
   try {
     // The shared single-flight refresh (services/api.ts): a screen's 401 at
     // the same moment joins this call instead of sending the same token again.
-    await refreshTokens();
+    if (!useAuthStore.getState().accessToken) await refreshTokens();
 
     const { data: student } = await api.get<StudentProfile>('/student/me');
     useAuthStore.getState().setStudent(student);
-
-    return true;
+    return 'resumed';
   } catch (err) {
-    if (isAxiosError(err) && err.response?.status === 401) {
-      await SecureStore.deleteItemAsync(REFRESH_KEY);
-      useAuthStore.getState().logout();
-    }
-    return false;
+    return sessionRefused(err) ? 'signed_out' : 'offline';
   }
+}
+
+async function endRefusedSession(): Promise<void> {
+  await SecureStore.deleteItemAsync(REFRESH_KEY);
+  await clearSessionStudent();
+}
+
+/**
+ * Restores the session at cold start (splash) or after a biometric unlock.
+ *
+ * It used to return false on any failure, so a phone opened without a
+ * connection landed on the login screen — where signing in needs the
+ * connection too — instead of the cached schedule, grades and card the app is
+ * built to show offline.
+ */
+export async function restoreSession(): Promise<RestoreResult> {
+  const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
+  if (!refreshToken) return 'signed_out';
+
+  const result = await resumeSession();
+  if (result === 'signed_out') {
+    await endRefusedSession();
+    useAuthStore.getState().logout();
+  } else if (result === 'offline') {
+    useAuthStore.getState().resumeOffline(await loadSessionStudent());
+    resumeWhenOnline();
+  }
+  return result;
+}
+
+let stopResumeWatch: (() => void) | null = null;
+
+/**
+ * After an offline start: tries again when the network comes back, and every
+ * minute meanwhile (the network can be up while the server is waking). Stops
+ * at the first answer. If the server then refuses the session, the student is
+ * signed out with the session-expired sheet, as the 401 interceptor does.
+ */
+function resumeWhenOnline(): void {
+  if (stopResumeWatch) return;
+  let busy = false;
+
+  const attempt = async () => {
+    if (busy || !useNetworkStore.getState().isOnline) return;
+    if (!useAuthStore.getState().isAuthenticated) {
+      stop();
+      return;
+    }
+    busy = true;
+    try {
+      const result = await resumeSession();
+      if (result === 'offline') return;
+      stop();
+      if (result === 'signed_out') {
+        await endRefusedSession();
+        useAuthStore.getState().logout();
+        useAuthStore.getState().setShowSessionExpired(true);
+      }
+    } finally {
+      busy = false;
+    }
+  };
+
+  const unsubscribe = useNetworkStore.subscribe((state, prev) => {
+    if (state.isOnline && !prev.isOnline) void attempt();
+  });
+  const timer = setInterval(() => void attempt(), 60_000);
+  const stop = () => {
+    unsubscribe();
+    clearInterval(timer);
+    stopResumeWatch = null;
+  };
+  stopResumeWatch = stop;
 }
 
 /**

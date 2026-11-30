@@ -172,7 +172,7 @@ async function openEncrypted(): Promise<SQLite.SQLiteDatabase> {
   return db;
 }
 
-async function getDb(): Promise<SQLite.SQLiteDatabase> {
+export async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!_db) {
     await migratePlaintextIfNeeded();
     _db = await openEncrypted();
